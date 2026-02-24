@@ -1,0 +1,89 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="urn:magento:framework:ObjectManager/etc/di.xsd">
+
+    <!-- Interface preferences -->
+    <preference for="Emporiqa\ChatAssistant\Api\CartManagementInterface"
+                type="Emporiqa\ChatAssistant\Model\CartManagement"/>
+    <preference for="Emporiqa\ChatAssistant\Api\OrderTrackingInterface"
+                type="Emporiqa\ChatAssistant\Model\OrderTracking"/>
+    <!-- WebhookClient logger -->
+    <type name="Emporiqa\ChatAssistant\Model\WebhookClient">
+        <arguments>
+            <argument name="logger" xsi:type="object">Psr\Log\LoggerInterface</argument>
+        </arguments>
+    </type>
+
+    <!-- ProductFormatter with tax helper and nullable MSI support -->
+    <type name="Emporiqa\ChatAssistant\Model\ProductFormatter">
+        <arguments>
+            <argument name="taxHelper" xsi:type="object">Magento\Catalog\Helper\Data</argument>
+            <argument name="salableQty" xsi:type="object">Emporiqa\ChatAssistant\Model\Inventory\SalableQtyProxy</argument>
+        </arguments>
+    </type>
+
+    <!-- CLI Commands (lazy-load dependencies via proxies to avoid setup:install failures) -->
+    <type name="Magento\Framework\Console\CommandList">
+        <arguments>
+            <argument name="commands" xsi:type="array">
+                <item name="emporiqa_sync_products" xsi:type="object">Emporiqa\ChatAssistant\Console\Command\SyncProductsCommand</item>
+                <item name="emporiqa_sync_pages" xsi:type="object">Emporiqa\ChatAssistant\Console\Command\SyncPagesCommand</item>
+                <item name="emporiqa_sync_all" xsi:type="object">Emporiqa\ChatAssistant\Console\Command\SyncAllCommand</item>
+                <item name="emporiqa_test_connection" xsi:type="object">Emporiqa\ChatAssistant\Console\Command\TestConnectionCommand</item>
+            </argument>
+        </arguments>
+    </type>
+
+    <!-- Proxy heavy dependencies in CLI commands so they are not instantiated during setup:install -->
+    <type name="Emporiqa\ChatAssistant\Console\Command\SyncProductsCommand">
+        <arguments>
+            <argument name="config" xsi:type="object">Emporiqa\ChatAssistant\Model\Config\Proxy</argument>
+            <argument name="webhookClient" xsi:type="object">Emporiqa\ChatAssistant\Model\WebhookClient\Proxy</argument>
+            <argument name="productFormatter" xsi:type="object">Emporiqa\ChatAssistant\Model\ProductFormatter\Proxy</argument>
+            <argument name="productCollectionFactory" xsi:type="object">Magento\Catalog\Model\ResourceModel\Product\CollectionFactory\Proxy</argument>
+            <argument name="state" xsi:type="object">Magento\Framework\App\State\Proxy</argument>
+        </arguments>
+    </type>
+
+    <type name="Emporiqa\ChatAssistant\Console\Command\SyncPagesCommand">
+        <arguments>
+            <argument name="config" xsi:type="object">Emporiqa\ChatAssistant\Model\Config\Proxy</argument>
+            <argument name="webhookClient" xsi:type="object">Emporiqa\ChatAssistant\Model\WebhookClient\Proxy</argument>
+            <argument name="pageFormatter" xsi:type="object">Emporiqa\ChatAssistant\Model\PageFormatter\Proxy</argument>
+            <argument name="pageCollectionFactory" xsi:type="object">Magento\Cms\Model\ResourceModel\Page\CollectionFactory\Proxy</argument>
+            <argument name="state" xsi:type="object">Magento\Framework\App\State\Proxy</argument>
+        </arguments>
+    </type>
+
+    <type name="Emporiqa\ChatAssistant\Console\Command\TestConnectionCommand">
+        <arguments>
+            <argument name="config" xsi:type="object">Emporiqa\ChatAssistant\Model\Config\Proxy</argument>
+            <argument name="webhookClient" xsi:type="object">Emporiqa\ChatAssistant\Model\WebhookClient\Proxy</argument>
+            <argument name="productFormatter" xsi:type="object">Emporiqa\ChatAssistant\Model\ProductFormatter\Proxy</argument>
+            <argument name="productCollectionFactory" xsi:type="object">Magento\Catalog\Model\ResourceModel\Product\CollectionFactory\Proxy</argument>
+            <argument name="state" xsi:type="object">Magento\Framework\App\State\Proxy</argument>
+        </arguments>
+    </type>
+
+    <!-- MSI source item stock sync (optional — only active when magento/module-inventory-api is installed) -->
+    <type name="Magento\InventoryApi\Api\SourceItemsSaveInterface">
+        <plugin name="emporiqa_source_item_stock_sync"
+                type="Emporiqa\ChatAssistant\Plugin\SourceItemsSavePlugin"
+                sortOrder="100"/>
+    </type>
+
+    <!-- Queue consumers -->
+    <type name="Emporiqa\ChatAssistant\Model\Queue\StockSyncConsumer">
+        <arguments>
+            <argument name="logger" xsi:type="object">Psr\Log\LoggerInterface</argument>
+        </arguments>
+    </type>
+
+    <!-- Queue consumer -->
+    <type name="Emporiqa\ChatAssistant\Model\Queue\WebhookConsumer">
+        <arguments>
+            <argument name="logger" xsi:type="object">Psr\Log\LoggerInterface</argument>
+        </arguments>
+    </type>
+
+</config>

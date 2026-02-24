@@ -1,0 +1,155 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Emporiqa\ChatAssistant\Console\Command;
+
+use Emporiqa\ChatAssistant\Model\Config;
+use Emporiqa\ChatAssistant\Model\ProductFormatter;
+use Emporiqa\ChatAssistant\Model\WebhookClient;
+use Magento\Catalog\Model\Product\Attribute\Source\Status;
+use Magento\Catalog\Model\Product\Visibility;
+use Magento\Catalog\Model\ResourceModel\Product\CollectionFactory as ProductCollectionFactory;
+use Magento\ConfigurableProduct\Model\Product\Type\Configurable;
+use Magento\Framework\App\State;
+use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Input\InputInterface;
+use Symfony\Component\Console\Output\OutputInterface;
+
+class TestConnectionCommand extends Command
+{
+    public function __construct(
+        private Config $config,
+        private WebhookClient $webhookClient,
+        private ProductFormatter $productFormatter,
+        private ProductCollectionFactory $productCollectionFactory,
+        private State $state,
+    ) {
+        parent::__construct();
+    }
+
+    protected function configure(): void
+    {
+        $this->setName('emporiqa:test-connection')
+            ->setDescription('Test the webhook connection to Emporiqa using a real product dry run');
+    }
+
+    protected function execute(InputInterface $input, OutputInterface $output): int
+    {
+        try {
+            $this->state->setAreaCode(\Magento\Framework\App\Area::AREA_ADMINHTML);
+        } catch (\Magento\Framework\Exception\LocalizedException $e) {
+            // Area code already set
+        }
+
+        if (!$this->config->isEnabled()) {
+            $output->writeln('<error>Emporiqa is not enabled. Enable it in Stores > Configuration > Emporiqa.</error>');
+            return Command::FAILURE;
+        }
+
+        $output->writeln('<info>Testing connection to Emporiqa (dry run)...</info>');
+        $output->writeln(sprintf('Store ID: %s', $this->config->getStoreId()));
+
+        $product = $this->findTestProduct();
+        if ($product === null) {
+            $output->writeln('<error>No enabled, visible products found to test with.</error>');
+            return Command::FAILURE;
+        }
+
+        $output->writeln(sprintf(
+            'Using product: %s (SKU: %s, type: %s, ID: %d)',
+            $product->getName(),
+            $product->getSku(),
+            $product->getTypeId(),
+            $product->getId()
+        ));
+
+        $events = $this->productFormatter->format($product);
+        if (empty($events)) {
+            $output->writeln('<error>Product formatter returned no events.</error>');
+            return Command::FAILURE;
+        }
+
+        $output->writeln(sprintf('Sending %d event(s) to dry run endpoint...', count($events)));
+
+        $result = $this->webhookClient->dryRun($events);
+        $output->writeln(sprintf('URL: %s', $result['url']));
+
+        if (!$result['success']) {
+            $error = $result['error'] ?? ('Status ' . ($result['status_code'] ?? 'unknown'));
+            $output->writeln(sprintf('<error>Dry run failed: %s</error>', $error));
+            if (isset($result['dry_run'])) {
+                $output->writeln(json_encode($result['dry_run'], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+            }
+            return Command::FAILURE;
+        }
+
+        $dryRun = $result['dry_run'] ?? [];
+        $output->writeln('');
+        $output->writeln(sprintf('<info>Dry run successful!</info> Status: %s', $dryRun['status'] ?? 'ok'));
+        $output->writeln(sprintf('Signature: %s', $dryRun['signature'] ?? 'n/a'));
+        $output->writeln(sprintf('Events validated: %d', $dryRun['events_validated'] ?? 0));
+
+        $hasWarnings = false;
+        foreach ($dryRun['events'] ?? [] as $event) {
+            $output->writeln('');
+            $output->writeln(sprintf(
+                '  [%s] %s (SKU: %s) — %s',
+                $event['type'] ?? '?',
+                $event['identification_number'] ?? '?',
+                $event['sku'] ?? '?',
+                ($event['valid'] ?? false) ? '<info>valid</info>' : '<error>invalid</error>'
+            ));
+
+            if (!empty($event['languages_detected'])) {
+                $output->writeln(sprintf('  Languages: %s', implode(', ', $event['languages_detected'])));
+            }
+            if (!empty($event['channels_detected'])) {
+                $output->writeln(sprintf('  Channels:  %s', implode(', ', array_map(fn($c) => $c === '' ? '(default)' : $c, $event['channels_detected']))));
+            }
+
+            if (!empty($event['fields'])) {
+                $fieldStatus = [];
+                foreach ($event['fields'] as $field => $ok) {
+                    $fieldStatus[] = $ok ? "<info>$field</info>" : "<error>$field</error>";
+                }
+                $output->writeln('  Fields:    ' . implode(', ', $fieldStatus));
+            }
+
+            if (!empty($event['warnings'])) {
+                $hasWarnings = true;
+                foreach ($event['warnings'] as $warning) {
+                    $output->writeln(sprintf('  <comment>Warning: %s</comment>', $warning));
+                }
+            }
+        }
+
+        return $hasWarnings ? Command::SUCCESS : Command::SUCCESS;
+    }
+
+    private function findTestProduct(): ?\Magento\Catalog\Model\Product
+    {
+        $collection = $this->productCollectionFactory->create();
+        $collection->addAttributeToSelect('*');
+        $collection->addAttributeToFilter('status', Status::STATUS_ENABLED);
+        $collection->addAttributeToFilter('visibility', ['neq' => Visibility::VISIBILITY_NOT_VISIBLE]);
+        $collection->addAttributeToFilter('type_id', ['eq' => Configurable::TYPE_CODE]);
+        $collection->setPageSize(1)->setCurPage(1);
+
+        /** @var \Magento\Catalog\Model\Product $product */
+        $product = $collection->getFirstItem();
+        if ($product->getId()) {
+            return $product;
+        }
+
+        $collection = $this->productCollectionFactory->create();
+        $collection->addAttributeToSelect('*');
+        $collection->addAttributeToFilter('status', Status::STATUS_ENABLED);
+        $collection->addAttributeToFilter('visibility', ['neq' => Visibility::VISIBILITY_NOT_VISIBLE]);
+        $collection->setPageSize(1)->setCurPage(1);
+
+        /** @var \Magento\Catalog\Model\Product $product */
+        $product = $collection->getFirstItem();
+        return $product->getId() ? $product : null;
+    }
+}

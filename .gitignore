@@ -1,0 +1,15 @@
+# Development tools
+.claude/
+phpstan.neon
+RESEARCH.md
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db

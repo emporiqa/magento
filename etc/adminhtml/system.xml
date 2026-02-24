@@ -1,0 +1,96 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Config:etc/system_file.xsd">
+    <system>
+        <tab id="emporiqa" translate="label" sortOrder="500">
+            <label>Emporiqa</label>
+        </tab>
+        <section id="emporiqa" translate="label" sortOrder="10" showInDefault="1" showInWebsite="1" showInStore="1">
+            <class>separator-top</class>
+            <label>Chat Assistant</label>
+            <tab>emporiqa</tab>
+            <resource>Emporiqa_ChatAssistant::config</resource>
+            <group id="general" translate="label comment" type="text" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0">
+                <label>General Settings</label>
+                <comment><![CDATA[Configure your LLM provider and API key in your <a href="https://emporiqa.com/platform/store-settings/?tab=integration#llm-provider" target="_blank">Emporiqa dashboard under Settings → Store Integration → Language Model & API Key</a>.]]></comment>
+                <field id="enabled" translate="label comment" type="select" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Enabled</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <comment>Enable or disable the Emporiqa Chat Assistant</comment>
+                </field>
+                <field id="store_id" translate="label comment" type="text" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Store ID</label>
+                    <comment><![CDATA[Your Emporiqa Store ID. Find it in your <a href="https://emporiqa.com/platform/store-settings/?tab=integration#integration-overview" target="_blank">Emporiqa dashboard under Settings → Store Integration</a>.]]></comment>
+                    <validate>required-entry</validate>
+                </field>
+                <field id="webhook_secret" translate="label comment" type="obscure" sortOrder="30" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Webhook Secret</label>
+                    <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
+                    <comment><![CDATA[Your webhook secret for HMAC signing. Find it in your <a href="https://emporiqa.com/platform/store-settings/?tab=integration#integration-overview" target="_blank">Emporiqa dashboard under Settings → Store Integration</a>.]]></comment>
+                    <validate>required-entry</validate>
+                </field>
+                <field id="enabled_store_views" translate="label comment" type="multiselect" sortOrder="40" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Enabled Store Views</label>
+                    <source_model>Emporiqa\ChatAssistant\Model\Source\StoreViews</source_model>
+                    <comment>Select store views to sync and display the widget on. Each store view maps to a language.</comment>
+                    <can_be_empty>1</can_be_empty>
+                </field>
+            </group>
+            <group id="sync" translate="label" type="text" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0">
+                <label>Sync Settings</label>
+                <field id="sync_products" translate="label" type="select" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Sync Products</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                </field>
+                <field id="sync_pages" translate="label" type="select" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Sync CMS Pages</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                </field>
+                <field id="brand_attribute" translate="label comment" type="select" sortOrder="25" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Brand Attribute</label>
+                    <source_model>Emporiqa\ChatAssistant\Model\Source\ProductAttributes</source_model>
+                    <comment>Product attribute used for brand. Leave empty if your catalog does not use brands.</comment>
+                </field>
+            </group>
+            <group id="order_tracking" translate="label" type="text" sortOrder="25" showInDefault="1" showInWebsite="0" showInStore="0">
+                <label>Order Tracking</label>
+                <field id="enabled" translate="label comment" type="select" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Enabled</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <comment>Allow the chat assistant to look up order status on behalf of customers</comment>
+                </field>
+                <field id="require_email" translate="label comment" type="select" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Require Email Verification</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <comment><![CDATA[Require the customer's billing email to match before returning order data. To enable this, add a verification field with field name <strong>email</strong>, label <em>Your email address</em>, and mark it as required in your <a href="https://emporiqa.com/platform/store-settings/?tab=integration#order-tracking" target="_blank">Emporiqa dashboard → Order Tracking</a>.]]></comment>
+                </field>
+                <field id="order_tracking_url" translate="label comment" type="text" sortOrder="30" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Order Tracking URL</label>
+                    <frontend_model>Emporiqa\ChatAssistant\Block\Adminhtml\System\Config\OrderTrackingUrl</frontend_model>
+                    <comment><![CDATA[Copy this URL into your <a href="https://emporiqa.com/platform/store-settings/?tab=integration#order-tracking" target="_blank">Emporiqa dashboard under Settings → Store Integration → Order Tracking</a>.]]></comment>
+                </field>
+            </group>
+            <group id="widget" translate="label" type="text" sortOrder="30" showInDefault="1" showInWebsite="1" showInStore="1">
+                <label>Widget Settings</label>
+                <field id="cart_enabled" translate="label comment" type="select" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Cart Operations Enabled</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <comment>Allow the chat widget to perform cart operations (add, update, remove items)</comment>
+                </field>
+            </group>
+            <group id="advanced" translate="label" type="text" sortOrder="40" showInDefault="1" showInWebsite="0" showInStore="0">
+                <label>Advanced</label>
+                <field id="webhook_url" translate="label comment" type="text" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Webhook URL</label>
+                    <comment>Only change this if you are running a custom Emporiqa instance</comment>
+                    <validate>required-entry validate-url</validate>
+                </field>
+                <field id="batch_size" translate="label comment" type="text" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Batch Size</label>
+                    <comment>Number of items per webhook batch (default: 50, max: 500)</comment>
+                    <validate>required-entry validate-digits validate-greater-than-zero</validate>
+                </field>
+            </group>
+        </section>
+    </system>
+</config>

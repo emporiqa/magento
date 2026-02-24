@@ -1,0 +1,22 @@
+<?php
+/**
+ * Emporiqa Chat Widget template.
+ *
+ * @var \Emporiqa\ChatAssistant\Block\Widget $block
+ * @var \Magento\Framework\Escaper $escaper
+ */
+if (!$block->isEnabled()) {
+    return;
+}
+?>
+<script>
+window.emporiqaConfig = <?= /* @noEscape */ $block->getWidgetConfigJson() ?>;
+</script>
+<script src="<?= $escaper->escapeUrl($block->getViewFileUrl('Emporiqa_ChatAssistant::js/emporiqa-cart.js')) ?>"></script>
+<script type="text/x-magento-init">
+{
+    "*": {
+        "Emporiqa_ChatAssistant/js/emporiqa-widget-loader": <?= /* @noEscape */ $block->getWidgetConfigJson() ?>
+    }
+}
+</script>

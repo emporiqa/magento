@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="urn:magento:framework-message-queue:etc/consumer.xsd">
+    <consumer name="emporiqa.webhook.consumer"
+              queue="emporiqa.webhook.queue"
+              handler="Emporiqa\ChatAssistant\Model\Queue\WebhookConsumer::process"
+              connection="db"
+              maxMessages="100"/>
+    <consumer name="emporiqa.stock.sync.consumer"
+              queue="emporiqa.stock.sync.queue"
+              handler="Emporiqa\ChatAssistant\Model\Queue\StockSyncConsumer::process"
+              connection="db"
+              maxMessages="50"/>
+</config>

@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Backend:etc/menu.xsd">
+    <menu>
+        <add id="Emporiqa_ChatAssistant::emporiqa"
+             title="Emporiqa"
+             module="Emporiqa_ChatAssistant"
+             sortOrder="100"
+             resource="Emporiqa_ChatAssistant::emporiqa"/>
+        <add id="Emporiqa_ChatAssistant::sync"
+             title="Sync Dashboard"
+             module="Emporiqa_ChatAssistant"
+             parent="Emporiqa_ChatAssistant::emporiqa"
+             sortOrder="10"
+             action="emporiqa/sync/index"
+             resource="Emporiqa_ChatAssistant::sync"/>
+        <add id="Emporiqa_ChatAssistant::configuration"
+             title="Configuration"
+             module="Emporiqa_ChatAssistant"
+             parent="Emporiqa_ChatAssistant::emporiqa"
+             sortOrder="20"
+             action="adminhtml/system_config/edit/section/emporiqa"
+             resource="Emporiqa_ChatAssistant::config"/>
+    </menu>
+</config>

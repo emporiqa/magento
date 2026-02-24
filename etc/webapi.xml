@@ -1,0 +1,51 @@
+<?xml version="1.0"?>
+<routes xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Webapi:etc/webapi.xsd">
+
+    <!-- Cart Operations (same-origin session-based, anonymous resource) -->
+    <route url="/V1/emporiqa/cart" method="GET">
+        <service class="Emporiqa\ChatAssistant\Api\CartManagementInterface" method="getCart"/>
+        <resources>
+            <resource ref="anonymous"/>
+        </resources>
+    </route>
+    <route url="/V1/emporiqa/cart/add" method="POST">
+        <service class="Emporiqa\ChatAssistant\Api\CartManagementInterface" method="addItems"/>
+        <resources>
+            <resource ref="anonymous"/>
+        </resources>
+    </route>
+    <route url="/V1/emporiqa/cart/update" method="POST">
+        <service class="Emporiqa\ChatAssistant\Api\CartManagementInterface" method="updateItem"/>
+        <resources>
+            <resource ref="anonymous"/>
+        </resources>
+    </route>
+    <route url="/V1/emporiqa/cart/remove" method="POST">
+        <service class="Emporiqa\ChatAssistant\Api\CartManagementInterface" method="removeItem"/>
+        <resources>
+            <resource ref="anonymous"/>
+        </resources>
+    </route>
+    <route url="/V1/emporiqa/cart/clear" method="POST">
+        <service class="Emporiqa\ChatAssistant\Api\CartManagementInterface" method="clearCart"/>
+        <resources>
+            <resource ref="anonymous"/>
+        </resources>
+    </route>
+    <route url="/V1/emporiqa/cart/checkout-url" method="GET">
+        <service class="Emporiqa\ChatAssistant\Api\CartManagementInterface" method="getCheckoutUrl"/>
+        <resources>
+            <resource ref="anonymous"/>
+        </resources>
+    </route>
+
+    <!-- Order Tracking (HMAC-verified) -->
+    <route url="/V1/emporiqa/order/tracking" method="POST">
+        <service class="Emporiqa\ChatAssistant\Api\OrderTrackingInterface" method="track"/>
+        <resources>
+            <resource ref="anonymous"/>
+        </resources>
+    </route>
+
+</routes>

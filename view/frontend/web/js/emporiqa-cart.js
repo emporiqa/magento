@@ -1,0 +1,239 @@
+/**
+ * Emporiqa cart handler for in-chat cart operations (Magento 2).
+ *
+ * Provides window.EmporiqaCartHandler which the Emporiqa embed script calls
+ * when a customer requests cart operations through the chat widget.
+ *
+ * Uses Magento REST API routes (/rest/V1/emporiqa/cart/*).
+ * Same-origin cookies provide session identity.
+ */
+(function () {
+  'use strict';
+
+  var config = window.emporiqaConfig || {};
+  var baseUrl = config.cartApiBaseUrl || '/rest/V1/emporiqa/cart';
+
+  function reloadMiniCart() {
+    if (typeof require === 'function') {
+      require(['Magento_Customer/js/customer-data'], function (customerData) {
+        customerData.reload(['cart'], true);
+      });
+    }
+  }
+
+  function buildResponse(success, extras) {
+    return Object.assign({
+      success: success,
+      error: null,
+      checkoutUrl: null,
+      cart: null
+    }, extras || {});
+  }
+
+  /**
+   * Magento REST API strips associative keys from mixed[] returns,
+   * so {success, checkoutUrl, cart} becomes [bool, url, cart]
+   * and {success, error} becomes [bool, string].
+   */
+  function normalizeResponse(data) {
+    if (!Array.isArray(data)) return data;
+    var success = data[0];
+    if (success) {
+      return { success: true, checkoutUrl: data[1] || null, cart: data[2] || null };
+    }
+    return { success: false, error: data[1] || null };
+  }
+
+  function parseServerResponse(raw) {
+    var data = normalizeResponse(raw);
+    var cart = null;
+    if (data.cart) {
+      cart = {
+        items: (data.cart.items || []).map(function (item) {
+          return {
+            product_id: item.product_id ? String(item.product_id) : null,
+            variation_id: item.variation_id ? String(item.variation_id) : null,
+            name: item.name || '',
+            quantity: item.quantity || 0,
+            unit_price: item.unit_price || 0,
+            image_url: item.image_url || null,
+            product_url: item.product_url || null
+          };
+        }),
+        item_count: data.cart.item_count || 0,
+        total: data.cart.total || 0,
+        currency: data.cart.currency || ''
+      };
+    }
+
+    return buildResponse(data.success, {
+      checkoutUrl: data.checkoutUrl || null,
+      cart: cart,
+      error: data.success ? null : (data.error || data.message || null)
+    });
+  }
+
+  async function postJson(url, body) {
+    return fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: body ? JSON.stringify(body) : undefined
+    });
+  }
+
+  async function addToCart(items) {
+    if (!items || !items.length) {
+      return buildResponse(false, { error: 'No items provided' });
+    }
+
+    var payload = [];
+    for (var i = 0; i < items.length; i++) {
+      var entityId = items[i].variation_id || items[i].product_id;
+      if (!entityId) {
+        return buildResponse(false, { error: 'Item missing variation_id or product_id' });
+      }
+      payload.push({
+        variation_id: String(entityId),
+        quantity: Number(items[i].quantity) || 1
+      });
+    }
+
+    var response = await postJson(baseUrl + '/add', { items: payload });
+    if (!response.ok) {
+      var errorText = '';
+      try {
+        var errorBody = await response.json();
+        errorText = errorBody.error || errorBody.message || response.statusText;
+      } catch (e) {
+        errorText = response.statusText || 'Unknown error';
+      }
+      return buildResponse(false, { error: 'Failed to add item to cart: ' + errorText });
+    }
+
+    var result = parseServerResponse(await response.json());
+    if (result.success) reloadMiniCart();
+    return result;
+  }
+
+  async function updateCartItem(items) {
+    if (!items || !items.length) {
+      return buildResponse(false, { error: 'No items provided' });
+    }
+
+    var targetItem = items[0];
+    var variationId = targetItem.variation_id || targetItem.product_id;
+    if (!variationId) {
+      return buildResponse(false, { error: 'Item missing variation_id or product_id' });
+    }
+
+    var response = await postJson(baseUrl + '/update', {
+      variation_id: String(variationId),
+      quantity: Number(targetItem.quantity) || 1
+    });
+
+    if (!response.ok) {
+      var errorText = '';
+      try {
+        var errorBody = await response.json();
+        errorText = errorBody.error || errorBody.message || response.statusText;
+      } catch (e) {
+        errorText = response.statusText || 'Unknown error';
+      }
+      return buildResponse(false, { error: 'Failed to update item: ' + errorText });
+    }
+
+    var result = parseServerResponse(await response.json());
+    if (result.success) reloadMiniCart();
+    return result;
+  }
+
+  async function removeFromCart(items) {
+    if (!items || !items.length) {
+      return buildResponse(false, { error: 'No items provided' });
+    }
+
+    var targetItem = items[0];
+    var variationId = targetItem.variation_id || targetItem.product_id;
+    if (!variationId) {
+      return buildResponse(false, { error: 'Item missing variation_id or product_id' });
+    }
+
+    var response = await postJson(baseUrl + '/remove', {
+      variation_id: String(variationId)
+    });
+
+    if (!response.ok) {
+      var errorText = '';
+      try {
+        var errorBody = await response.json();
+        errorText = errorBody.error || errorBody.message || response.statusText;
+      } catch (e) {
+        errorText = response.statusText || 'Unknown error';
+      }
+      return buildResponse(false, { error: 'Failed to remove item: ' + errorText });
+    }
+
+    var result = parseServerResponse(await response.json());
+    if (result.success) reloadMiniCart();
+    return result;
+  }
+
+  async function clearCart() {
+    var response = await postJson(baseUrl + '/clear');
+    if (!response.ok) {
+      return buildResponse(false, { error: 'Failed to clear cart' });
+    }
+    var result = parseServerResponse(await response.json());
+    if (result.success) reloadMiniCart();
+    return result;
+  }
+
+  async function viewCart() {
+    var response = await fetch(baseUrl, { credentials: 'same-origin' });
+    if (!response.ok) {
+      return buildResponse(false, { error: 'Failed to load cart' });
+    }
+    return parseServerResponse(await response.json());
+  }
+
+  async function goToCheckout() {
+    var response = await fetch(baseUrl + '/checkout-url', { credentials: 'same-origin' });
+    if (!response.ok) {
+      return buildResponse(false, { error: 'Cart is empty' });
+    }
+    var result = parseServerResponse(await response.json());
+    if (result.success && result.checkoutUrl) {
+      window.location.href = result.checkoutUrl;
+    }
+    return result;
+  }
+
+  window.EmporiqaCartHandler = async function (params) {
+    try {
+      if (!params || typeof params.action !== 'string') {
+        return buildResponse(false, { error: 'Invalid parameters' });
+      }
+      var action = params.action;
+      var items = params.items;
+      switch (action) {
+        case 'add':
+          return await addToCart(items);
+        case 'update':
+          return await updateCartItem(items);
+        case 'remove':
+          return await removeFromCart(items);
+        case 'clear':
+          return await clearCart();
+        case 'view':
+          return await viewCart();
+        case 'checkout':
+          return await goToCheckout();
+        default:
+          return buildResponse(false, { error: 'Unknown action: ' + action });
+      }
+    } catch (error) {
+      return buildResponse(false, { error: error.message || 'Cart operation failed' });
+    }
+  };
+})();

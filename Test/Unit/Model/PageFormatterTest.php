@@ -1,0 +1,150 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Emporiqa\ChatAssistant\Test\Unit\Model;
+
+use Emporiqa\ChatAssistant\Model\Config;
+use Emporiqa\ChatAssistant\Model\PageFormatter;
+use Magento\Cms\Api\Data\PageInterface;
+use Magento\Cms\Api\PageRepositoryInterface;
+use Magento\Cms\Model\Template\Filter;
+use Magento\Cms\Model\Template\FilterProvider;
+use Magento\Store\Model\App\Emulation;
+use Magento\Store\Model\Store;
+use Magento\Store\Model\StoreManagerInterface;
+use PHPUnit\Framework\MockObject\MockObject;
+use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
+
+class PageFormatterTest extends TestCase
+{
+    private PageFormatter $formatter;
+    private Config&MockObject $config;
+    private PageRepositoryInterface&MockObject $pageRepository;
+
+    protected function setUp(): void
+    {
+        $this->config = $this->createMock(Config::class);
+        $storeManager = $this->createMock(StoreManagerInterface::class);
+        $this->pageRepository = $this->createMock(PageRepositoryInterface::class);
+        $emulation = $this->createMock(Emulation::class);
+        $filterProvider = $this->createMock(FilterProvider::class);
+        $logger = $this->createMock(LoggerInterface::class);
+
+        $this->config->method('getEnabledStoreViewIds')->willReturn([1]);
+        $this->config->method('getLanguageCode')->willReturn('en-us');
+        $this->config->method('getChannel')->willReturn('');
+
+        $store = $this->createMock(Store::class);
+        $store->method('getBaseUrl')->willReturn('https://shop.test/');
+        $storeManager->method('getStore')->willReturn($store);
+
+        // FilterProvider returns a filter that passes content through as-is
+        $filter = $this->createMock(Filter::class);
+        $filter->method('filter')->willReturnArgument(0);
+        $filterProvider->method('getPageFilter')->willReturn($filter);
+
+        $this->formatter = new PageFormatter(
+            $this->config,
+            $storeManager,
+            $this->pageRepository,
+            $emulation,
+            $filterProvider,
+            $logger,
+        );
+    }
+
+    public function testFormatPage(): void
+    {
+        $page = $this->createPageMock(15, 'About Us', 'about-us', '<p>We are a great company.</p>', [0]);
+        $this->pageRepository->method('getById')->with(15)->willReturn($page);
+
+        $events = $this->formatter->format($page);
+
+        $this->assertCount(1, $events);
+        $event = $events[0];
+        $this->assertEquals('page.updated', $event['type']);
+        $this->assertEquals('page-15', $event['data']['identification_number']);
+        $this->assertEquals([''], $event['data']['channels']);
+        $this->assertEquals(['en-us' => 'About Us'], $event['data']['titles']['']);
+        $this->assertEquals(['en-us' => 'We are a great company.'], $event['data']['contents']['']);
+        $this->assertEquals(['en-us' => 'https://shop.test/about-us'], $event['data']['links']['']);
+    }
+
+    public function testFormatNewPageUsesCreatedEventType(): void
+    {
+        $page = $this->createPageMock(20, 'New Page', 'new-page', '<p>Fresh content.</p>', [0]);
+        $this->pageRepository->method('getById')->with(20)->willReturn($page);
+
+        $events = $this->formatter->format($page, true);
+
+        $this->assertCount(1, $events);
+        $this->assertEquals('page.created', $events[0]['type']);
+        $this->assertEquals('page-20', $events[0]['data']['identification_number']);
+    }
+
+    public function testFormatStripsHtml(): void
+    {
+        $page = $this->createPageMock(1, 'Test', 'test', '<h1>Hello</h1><p>World <strong>Bold</strong></p>', [0]);
+        $this->pageRepository->method('getById')->with(1)->willReturn($page);
+
+        $events = $this->formatter->format($page);
+
+        $this->assertEquals('HelloWorld Bold', $events[0]['data']['contents']['']['en-us']);
+    }
+
+    public function testFormatPageRespectStoreAssignment(): void
+    {
+        $page = $this->createPageMock(5, 'Limited Page', 'limited', 'Content', [2]);
+
+        $events = $this->formatter->format($page);
+
+        $this->assertCount(0, $events);
+    }
+
+    public function testFormatForDeletion(): void
+    {
+        $page = $this->createPageMock(15);
+
+        $events = $this->formatter->formatForDeletion($page);
+
+        $this->assertCount(1, $events);
+        $this->assertEquals('page.deleted', $events[0]['type']);
+        $this->assertEquals('page-15', $events[0]['data']['identification_number']);
+        $this->assertArrayNotHasKey('language', $events[0]['data']);
+        $this->assertArrayNotHasKey('channel', $events[0]['data']);
+    }
+
+    public function testFormatAllStoresAssignment(): void
+    {
+        $page = $this->createPageMock(10, 'Global Page', 'global', 'Content for all', [0]);
+        $this->pageRepository->method('getById')->with(10)->willReturn($page);
+
+        $events = $this->formatter->format($page);
+
+        $this->assertCount(1, $events);
+        $this->assertEquals('page-10', $events[0]['data']['identification_number']);
+        $this->assertArrayHasKey('', $events[0]['data']['titles']);
+        $this->assertEquals('Global Page', $events[0]['data']['titles']['']['en-us']);
+    }
+
+    private function createPageMock(
+        int $id,
+        string $title = '',
+        string $identifier = '',
+        string $content = '',
+        array $storeIds = [0],
+    ): PageInterface&MockObject {
+        $page = $this->getMockBuilder(PageInterface::class)
+            ->addMethods(['getStoreId'])
+            ->getMockForAbstractClass();
+        $page->method('getId')->willReturn($id);
+        $page->method('getTitle')->willReturn($title);
+        $page->method('getIdentifier')->willReturn($identifier);
+        $page->method('getContent')->willReturn($content);
+        $page->method('getStoreId')->willReturn($storeIds);
+
+        return $page;
+    }
+}

@@ -1,0 +1,279 @@
+.emporiqa-sync-dashboard {
+    max-width: 800px;
+}
+
+.emporiqa-section {
+    background: #fff;
+    border: 1px solid #d6d6d6;
+    border-radius: 4px;
+    padding: 20px;
+    margin-bottom: 20px;
+}
+
+.emporiqa-section h2 {
+    margin: 0 0 15px;
+    font-size: 16px;
+    font-weight: 600;
+    color: #333;
+}
+
+.emporiqa-result {
+    margin-top: 10px;
+    padding: 8px 12px;
+    border-radius: 3px;
+}
+
+.emporiqa-success {
+    color: #185b00;
+    font-weight: 600;
+}
+
+.emporiqa-error {
+    color: #e22626;
+    font-weight: 600;
+}
+
+.emporiqa-progress {
+    margin-top: 15px;
+}
+
+.emporiqa-progress-bar {
+    background: #e0e0e0;
+    border-radius: 4px;
+    height: 20px;
+    overflow: hidden;
+    position: relative;
+}
+
+.emporiqa-progress-fill {
+    background: #1979c3;
+    height: 100%;
+    transition: width 0.3s ease;
+    border-radius: 4px;
+}
+
+.emporiqa-progress-text {
+    display: inline-block;
+    margin-top: 5px;
+    font-size: 13px;
+    color: #666;
+}
+
+.emporiqa-log {
+    background: #f5f5f5;
+    border: 1px solid #e0e0e0;
+    border-radius: 3px;
+    max-height: 300px;
+    overflow-y: auto;
+    padding: 10px;
+    font-family: monospace;
+    font-size: 12px;
+    line-height: 1.6;
+}
+
+.emporiqa-log-entry {
+    padding: 2px 0;
+    border-bottom: 1px solid #eee;
+}
+
+.emporiqa-log-error {
+    color: #e22626;
+}
+
+.emporiqa-log-success {
+    color: #185b00;
+}
+
+.emporiqa-warning {
+    color: #b35c00;
+    background: #fff8e5;
+    border: 1px solid #f0d68c;
+    border-radius: 3px;
+    padding: 10px 14px;
+}
+
+.emporiqa-info-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.emporiqa-info-table td {
+    padding: 8px 10px;
+    border-bottom: 1px solid #eee;
+    vertical-align: middle;
+}
+
+.emporiqa-info-table td:first-child {
+    width: 180px;
+    white-space: nowrap;
+}
+
+.emporiqa-info-table code {
+    background: #f5f5f5;
+    padding: 3px 8px;
+    border-radius: 3px;
+    font-size: 12px;
+    user-select: all;
+}
+
+/* Info banner — blue left-border box */
+.emporiqa-info-banner {
+    border-left: 4px solid #1979c3;
+    background: #eaf6ff;
+    padding: 12px 16px;
+    margin-bottom: 20px;
+    border-radius: 0 4px 4px 0;
+    font-size: 13px;
+    line-height: 1.5;
+    color: #333;
+}
+
+.emporiqa-info-banner a {
+    color: #1979c3;
+    text-decoration: underline;
+}
+
+/* Warning banner — orange left-border box */
+.emporiqa-warning-banner {
+    border-left: 4px solid #e68a00;
+    background: #fff8e5;
+    padding: 12px 16px;
+    margin-bottom: 20px;
+    border-radius: 0 4px 4px 0;
+    font-size: 13px;
+    line-height: 1.5;
+    color: #6b4400;
+}
+
+.emporiqa-warning-banner a {
+    color: #b35c00;
+    text-decoration: underline;
+    font-weight: 600;
+}
+
+/* Sync overview */
+.emporiqa-sync-overview {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.emporiqa-sync-overview-item {
+    font-size: 14px;
+    line-height: 1.5;
+    color: #333;
+}
+
+.emporiqa-sync-disabled {
+    color: #999;
+    font-style: italic;
+}
+
+.emporiqa-sync-disabled a {
+    color: #1979c3;
+    text-decoration: underline;
+    font-style: normal;
+}
+
+/* Button descriptions */
+.emporiqa-btn-description {
+    font-size: 12px;
+    color: #666;
+    margin: 6px 0 0;
+}
+
+/* CLI commands section */
+.emporiqa-cli-commands pre {
+    background: #2d2d2d;
+    color: #f0f0f0;
+    padding: 14px 18px;
+    border-radius: 4px;
+    font-family: 'SFMono-Regular', 'Consolas', 'Liberation Mono', 'Menlo', monospace;
+    font-size: 12px;
+    line-height: 1.8;
+    overflow-x: auto;
+    margin: 8px 0 0;
+}
+
+/* Copy button next to readonly field */
+.emporiqa-copy-btn {
+    white-space: nowrap;
+    min-width: 60px;
+}
+
+/* Test connection response detail */
+.emporiqa-test-detail {
+    background: #f5f5f5;
+    border: 1px solid #e0e0e0;
+    border-radius: 3px;
+    padding: 10px;
+    margin-top: 8px;
+    font-family: monospace;
+    font-size: 12px;
+    line-height: 1.5;
+    overflow-x: auto;
+    max-height: 200px;
+    overflow-y: auto;
+}
+
+/* Dry run results */
+.emporiqa-dry-run-detail {
+    margin-top: 10px;
+    font-size: 13px;
+    line-height: 1.6;
+}
+
+.emporiqa-dry-run-product {
+    margin-bottom: 6px;
+    color: #555;
+}
+
+.emporiqa-dry-run-summary {
+    margin-bottom: 12px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid #e0e0e0;
+}
+
+.emporiqa-dry-run-event {
+    background: #f9f9f9;
+    border: 1px solid #e8e8e8;
+    border-radius: 3px;
+    padding: 10px 12px;
+    margin-bottom: 8px;
+}
+
+.emporiqa-dry-run-event > div {
+    margin-bottom: 4px;
+}
+
+.emporiqa-dry-run-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 4px;
+}
+
+.emporiqa-field-ok {
+    color: #185b00;
+    font-size: 12px;
+}
+
+.emporiqa-field-fail {
+    color: #e22626;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.emporiqa-dry-run-warning {
+    color: #b35c00;
+    background: #fff8e5;
+    border-radius: 2px;
+    padding: 4px 8px;
+    margin-top: 4px;
+    font-size: 12px;
+}
+
+.emporiqa-warn-label {
+    color: #b35c00;
+    font-weight: 600;
+}

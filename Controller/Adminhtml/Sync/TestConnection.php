@@ -1,0 +1,96 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Emporiqa\ChatAssistant\Controller\Adminhtml\Sync;
+
+use Emporiqa\ChatAssistant\Model\ProductFormatter;
+use Emporiqa\ChatAssistant\Model\WebhookClient;
+use Magento\Backend\App\Action;
+use Magento\Backend\App\Action\Context;
+use Magento\Catalog\Model\Product\Attribute\Source\Status;
+use Magento\Catalog\Model\Product\Visibility;
+use Magento\Catalog\Model\ResourceModel\Product\CollectionFactory as ProductCollectionFactory;
+use Magento\ConfigurableProduct\Model\Product\Type\Configurable;
+use Magento\Framework\App\Action\HttpPostActionInterface;
+use Magento\Framework\Controller\Result\JsonFactory;
+
+class TestConnection extends Action implements HttpPostActionInterface
+{
+    public const ADMIN_RESOURCE = 'Emporiqa_ChatAssistant::sync';
+
+    public function __construct(
+        Context $context,
+        private WebhookClient $webhookClient,
+        private ProductFormatter $productFormatter,
+        private ProductCollectionFactory $productCollectionFactory,
+        private JsonFactory $jsonFactory,
+    ) {
+        parent::__construct($context);
+    }
+
+    public function execute()
+    {
+        $product = $this->findTestProduct();
+
+        if ($product === null) {
+            return $this->jsonFactory->create()->setData([
+                'success' => false,
+                'error' => 'No enabled, visible products found to test with.',
+            ]);
+        }
+
+        $events = $this->productFormatter->format($product);
+
+        if (empty($events)) {
+            return $this->jsonFactory->create()->setData([
+                'success' => false,
+                'error' => 'Product formatter returned no events for product ID ' . $product->getId() . '.',
+            ]);
+        }
+
+        $result = $this->webhookClient->dryRun($events);
+        $result['product_used'] = [
+            'id' => (int) $product->getId(),
+            'sku' => $product->getSku(),
+            'name' => $product->getName(),
+            'type' => $product->getTypeId(),
+        ];
+        $result['events_sent'] = count($events);
+
+        return $this->jsonFactory->create()->setData($result);
+    }
+
+    /**
+     * Find a product to use for testing — prefer configurable, fall back to any visible product.
+     */
+    private function findTestProduct(): ?\Magento\Catalog\Model\Product
+    {
+        // Try configurable first
+        $collection = $this->productCollectionFactory->create();
+        $collection->addAttributeToSelect('*');
+        $collection->addAttributeToFilter('status', Status::STATUS_ENABLED);
+        $collection->addAttributeToFilter('visibility', ['neq' => Visibility::VISIBILITY_NOT_VISIBLE]);
+        $collection->addAttributeToFilter('type_id', ['eq' => Configurable::TYPE_CODE]);
+        $collection->setPageSize(1);
+        $collection->setCurPage(1);
+
+        /** @var \Magento\Catalog\Model\Product $product */
+        $product = $collection->getFirstItem();
+        if ($product->getId()) {
+            return $product;
+        }
+
+        // Fall back to any visible product
+        $collection = $this->productCollectionFactory->create();
+        $collection->addAttributeToSelect('*');
+        $collection->addAttributeToFilter('status', Status::STATUS_ENABLED);
+        $collection->addAttributeToFilter('visibility', ['neq' => Visibility::VISIBILITY_NOT_VISIBLE]);
+        $collection->setPageSize(1);
+        $collection->setCurPage(1);
+
+        /** @var \Magento\Catalog\Model\Product $product */
+        $product = $collection->getFirstItem();
+        return $product->getId() ? $product : null;
+    }
+}

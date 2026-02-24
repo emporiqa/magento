@@ -1,0 +1,428 @@
+<?php
+/**
+ * Emporiqa Sync Dashboard
+ *
+ * @var \Emporiqa\ChatAssistant\Block\Adminhtml\SyncDashboard $block
+ * @var \Magento\Framework\Escaper $escaper
+ */
+$testUrl = $block->getUrl('emporiqa/sync/testConnection');
+$syncUrl = $block->getUrl('emporiqa/sync/run');
+$enabledStoreViews = $block->getEnabledStoreViewsJson();
+$isConfigured = $block->isConfigured();
+$configUrl = $block->getConfigUrl();
+$storeViewSummary = $block->getStoreViewSummary();
+$productCount = $block->getProductCount();
+$pageCount = $block->getPageCount();
+$syncProductsEnabled = $block->isSyncProductsEnabled();
+$syncPagesEnabled = $block->isSyncPagesEnabled();
+?>
+<div class="emporiqa-sync-dashboard">
+
+    <div class="emporiqa-info-banner">
+        Before your first sync, configure your LLM provider and API key in your
+        <a href="https://emporiqa.com/platform/store-settings/?tab=integration#llm-provider" target="_blank">Emporiqa dashboard under Settings &rarr; Store Integration &rarr; Language Model &amp; API Key</a>.
+    </div>
+
+    <?php if (!$isConfigured): ?>
+    <div class="emporiqa-warning-banner">
+        Store ID or Webhook Secret is missing.
+        <a href="<?= $escaper->escapeUrl($configUrl) ?>">Go to Configuration</a> to complete the setup.
+    </div>
+    <?php endif; ?>
+
+    <div class="emporiqa-section">
+        <h2><?= $escaper->escapeHtml(__('Sync Overview')) ?></h2>
+        <div class="emporiqa-sync-overview">
+            <?php if ($syncProductsEnabled): ?>
+                <div class="emporiqa-sync-overview-item">
+                    <strong><?= (int) $productCount ?></strong> products in <?= $escaper->escapeHtml($storeViewSummary) ?>
+                </div>
+            <?php else: ?>
+                <div class="emporiqa-sync-overview-item emporiqa-sync-disabled">
+                    Product sync is disabled &mdash;
+                    <a href="<?= $escaper->escapeUrl($configUrl) ?>">enable it in Configuration</a>
+                </div>
+            <?php endif; ?>
+
+            <?php if ($syncPagesEnabled): ?>
+                <div class="emporiqa-sync-overview-item">
+                    <strong><?= (int) $pageCount ?></strong> pages in <?= $escaper->escapeHtml($storeViewSummary) ?>
+                </div>
+            <?php else: ?>
+                <div class="emporiqa-sync-overview-item emporiqa-sync-disabled">
+                    Page sync is disabled &mdash;
+                    <a href="<?= $escaper->escapeUrl($configUrl) ?>">enable it in Configuration</a>
+                </div>
+            <?php endif; ?>
+        </div>
+    </div>
+
+    <div class="emporiqa-section">
+        <h2><?= $escaper->escapeHtml(__('Connection')) ?></h2>
+        <button id="emporiqa-test-btn" class="action-default scalable" type="button">
+            <span><?= $escaper->escapeHtml(__('Test Connection (Dry Run)')) ?></span>
+        </button>
+        <p class="emporiqa-btn-description">Sends a real product to validate connection, signature, and data format — no data is stored</p>
+        <div id="emporiqa-test-result" class="emporiqa-result" style="display:none;"></div>
+    </div>
+
+    <div class="emporiqa-section">
+        <h2><?= $escaper->escapeHtml(__('Sync Products')) ?></h2>
+        <button id="emporiqa-sync-products-btn" class="action-default scalable primary" type="button"
+                <?php if (!$syncProductsEnabled): ?> disabled<?php endif; ?>>
+            <span><?= $escaper->escapeHtml(__('Sync Products')) ?></span>
+        </button>
+        <p class="emporiqa-btn-description">Send all products to Emporiqa</p>
+        <div id="emporiqa-products-progress" class="emporiqa-progress" style="display:none;">
+            <div class="emporiqa-progress-bar">
+                <div class="emporiqa-progress-fill" style="width:0%"></div>
+            </div>
+            <span class="emporiqa-progress-text">0%</span>
+        </div>
+    </div>
+
+    <div class="emporiqa-section">
+        <h2><?= $escaper->escapeHtml(__('Sync CMS Pages')) ?></h2>
+        <button id="emporiqa-sync-pages-btn" class="action-default scalable primary" type="button"
+                <?php if (!$syncPagesEnabled): ?> disabled<?php endif; ?>>
+            <span><?= $escaper->escapeHtml(__('Sync Pages')) ?></span>
+        </button>
+        <p class="emporiqa-btn-description">Send all CMS pages to Emporiqa</p>
+        <div id="emporiqa-pages-progress" class="emporiqa-progress" style="display:none;">
+            <div class="emporiqa-progress-bar">
+                <div class="emporiqa-progress-fill" style="width:0%"></div>
+            </div>
+            <span class="emporiqa-progress-text">0%</span>
+        </div>
+    </div>
+
+    <div class="emporiqa-section">
+        <h2><?= $escaper->escapeHtml(__('Log')) ?></h2>
+        <div id="emporiqa-log" class="emporiqa-log"></div>
+    </div>
+
+    <div class="emporiqa-section">
+        <h2><?= $escaper->escapeHtml(__('CLI Commands')) ?></h2>
+        <p>You can also run syncs from the command line:</p>
+        <div class="emporiqa-cli-commands">
+<pre>bin/magento emporiqa:sync:products    # Sync all products
+bin/magento emporiqa:sync:pages       # Sync all CMS pages
+bin/magento emporiqa:sync:all         # Sync products and pages
+bin/magento emporiqa:test-connection  # Test webhook connection</pre>
+        </div>
+    </div>
+</div>
+
+<script>
+require(['jquery'], function ($) {
+    var testUrl = '<?= $escaper->escapeJs($testUrl) ?>';
+    var syncUrl = '<?= $escaper->escapeJs($syncUrl) ?>';
+    var enabledStoreViews = <?= /* @noEscape */ $enabledStoreViews ?>;
+
+    function log(msg, type) {
+        var cls = type === 'error' ? 'emporiqa-log-error' : (type === 'success' ? 'emporiqa-log-success' : '');
+        var time = new Date().toLocaleTimeString();
+        var $entry = $('<div>').addClass('emporiqa-log-entry ' + cls).text('[' + time + '] ' + msg);
+        $('#emporiqa-log').prepend($entry);
+    }
+
+    function updateProgress(entity, percent) {
+        var $wrap = $('#emporiqa-' + entity + '-progress');
+        $wrap.show();
+        $wrap.find('.emporiqa-progress-fill').css('width', percent + '%');
+        $wrap.find('.emporiqa-progress-text').text(Math.round(percent) + '%');
+    }
+
+    function esc(value) {
+        return $('<span>').text(value || '').html();
+    }
+
+    function renderDryRunResult(data) {
+        var html = '';
+        var dryRun = data.dry_run || {};
+        var events = dryRun.events || [];
+        var hasWarnings = false;
+
+        if (data.product_used) {
+            html += '<div class="emporiqa-dry-run-product">Tested with: <strong>' +
+                esc(data.product_used.name) + '</strong> (SKU: ' +
+                esc(data.product_used.sku) + ', ' + esc(data.product_used.type) + ')</div>';
+        }
+
+        html += '<div class="emporiqa-dry-run-summary">Signature: <strong>' +
+            esc(dryRun.signature || 'n/a') + '</strong> · Events validated: <strong>' +
+            esc(String(dryRun.events_validated || data.events_sent || 0)) + '</strong></div>';
+
+        for (var i = 0; i < events.length; i++) {
+            var ev = events[i];
+            var validClass = ev.valid ? 'emporiqa-success' : 'emporiqa-error';
+            var validLabel = ev.valid ? 'valid' : 'invalid';
+
+            html += '<div class="emporiqa-dry-run-event">';
+            html += '<div><strong>' + esc(ev.type) + '</strong> ' +
+                esc(ev.identification_number) + ' (SKU: ' + esc(ev.sku) + ') — ' +
+                '<span class="' + validClass + '">' + validLabel + '</span></div>';
+
+            if (ev.languages_detected && ev.languages_detected.length) {
+                html += '<div>Languages: ' + esc(ev.languages_detected.join(', ')) + '</div>';
+            }
+            if (ev.channels_detected && ev.channels_detected.length) {
+                html += '<div>Channels: ' + esc(ev.channels_detected.map(function(c) { return c === '' ? '(default)' : c; }).join(', ')) + '</div>';
+            }
+
+            if (ev.fields) {
+                var fieldHtml = [];
+                for (var field in ev.fields) {
+                    var cls = ev.fields[field] ? 'emporiqa-field-ok' : 'emporiqa-field-fail';
+                    var icon = ev.fields[field] ? '✓' : '✗';
+                    fieldHtml.push('<span class="' + cls + '">' + icon + ' ' + esc(field) + '</span>');
+                }
+                html += '<div class="emporiqa-dry-run-fields">' + fieldHtml.join(' ') + '</div>';
+            }
+
+            if (ev.warnings && ev.warnings.length) {
+                hasWarnings = true;
+                for (var w = 0; w < ev.warnings.length; w++) {
+                    html += '<div class="emporiqa-dry-run-warning">⚠ ' + esc(ev.warnings[w]) + '</div>';
+                }
+            }
+
+            html += '</div>';
+        }
+
+        return { html: html, hasWarnings: hasWarnings };
+    }
+
+    function releaseLock(entity) {
+        $.ajax({
+            url: syncUrl,
+            type: 'POST',
+            data: { step: 'complete', entity: entity, form_key: FORM_KEY },
+            dataType: 'json'
+        });
+    }
+
+    // Test Connection — dry run with real product
+    $('#emporiqa-test-btn').on('click', function () {
+        var $btn = $(this);
+        var $result = $('#emporiqa-test-result');
+        $btn.prop('disabled', true);
+        log('Running dry run test with real product...');
+
+        $.ajax({
+            url: testUrl,
+            type: 'POST',
+            data: { form_key: FORM_KEY },
+            dataType: 'json',
+            success: function (data) {
+                if (data.success && data.dry_run) {
+                    var rendered = renderDryRunResult(data);
+                    var statusClass = rendered.hasWarnings ? 'emporiqa-warning' : '';
+                    var statusLabel = rendered.hasWarnings
+                        ? '<span class="emporiqa-warn-label">Connected with warnings</span>'
+                        : '<span class="emporiqa-success">Connected — all fields valid</span>';
+
+                    log('Dry run successful! ' + (data.events_sent || 0) + ' event(s) validated' +
+                        (rendered.hasWarnings ? ' (with warnings)' : ''), 'success');
+                    $result.show().html(statusLabel + '<div class="emporiqa-dry-run-detail ' + statusClass + '">' + rendered.html + '</div>');
+                } else {
+                    var errorDetail = data.error || ('Status ' + (data.status_code || 'unknown'));
+                    log('Dry run failed: ' + errorDetail, 'error');
+                    $result.show().html('<span class="emporiqa-error">Failed: ' +
+                        $('<span>').text(errorDetail).html() + '</span>' +
+                        (data.dry_run ? '<pre class="emporiqa-test-detail">' +
+                        $('<span>').text(JSON.stringify(data.dry_run, null, 2)).html() + '</pre>' : ''));
+                }
+            },
+            error: function (xhr) {
+                log('Dry run request error: ' + xhr.status + ' ' + xhr.statusText, 'error');
+                $result.show().html('<span class="emporiqa-error">Error: ' + xhr.status + ' ' + $('<span>').text(xhr.statusText).html() + '</span>');
+            },
+            complete: function () {
+                $btn.prop('disabled', false);
+            }
+        });
+    });
+
+    /**
+     * Sync products — single session (consolidated format, no per-store-view loop).
+     */
+    function syncProducts() {
+        var $btn = $('#emporiqa-sync-products-btn');
+        $btn.prop('disabled', true);
+        updateProgress('products', 0);
+        log('Starting product sync...');
+
+        // Single init — no store_view_id needed for products
+        $.ajax({
+            url: syncUrl,
+            type: 'POST',
+            data: { step: 'init', entity: 'products', form_key: FORM_KEY },
+            dataType: 'json',
+            success: function (initData) {
+                if (!initData.success) {
+                    log('Init failed: ' + (initData.error || 'Unknown error'), 'error');
+                    $btn.prop('disabled', false);
+                    return;
+                }
+
+                var sessionId = initData.session_id;
+                var totalCount = initData.total_count;
+                var batchSize = initData.batch_size;
+                var offset = 0;
+                var totalSent = 0;
+
+                log('Found ' + totalCount + ' products (session: ' + (sessionId || 'none') + ')');
+
+                function processBatch() {
+                    if (offset >= totalCount) {
+                        // Complete
+                        $.ajax({
+                            url: syncUrl,
+                            type: 'POST',
+                            data: { step: 'complete', entity: 'products', session_id: sessionId, form_key: FORM_KEY },
+                            dataType: 'json',
+                            success: function () {
+                                updateProgress('products', 100);
+                                log('Product sync completed! (' + totalSent + ' events sent). Products will be processed and available in Emporiqa within a few minutes — check progress at https://emporiqa.com/platform/products/', 'success');
+                            },
+                            complete: function () {
+                                $btn.prop('disabled', false);
+                            }
+                        });
+                        return;
+                    }
+
+                    $.ajax({
+                        url: syncUrl,
+                        type: 'POST',
+                        data: {
+                            step: 'batch',
+                            entity: 'products',
+                            session_id: sessionId,
+                            offset: offset,
+                            form_key: FORM_KEY
+                        },
+                        dataType: 'json',
+                        success: function (batchData) {
+                            if (!batchData.success) {
+                                log('Batch error at offset ' + offset, 'error');
+                            }
+                            var sent = batchData.events_sent || 0;
+                            totalSent += sent;
+                            offset = batchData.offset || offset + batchSize;
+
+                            var pct = Math.min(100, (offset / totalCount) * 100);
+                            updateProgress('products', pct);
+                            log('Batch: ' + sent + ' events (offset: ' + offset + '/' + totalCount + ')');
+                            processBatch();
+                        },
+                        error: function (xhr) {
+                            log('Batch request failed: ' + xhr.statusText, 'error');
+                            releaseLock('products');
+                            $btn.prop('disabled', false);
+                        }
+                    });
+                }
+
+                processBatch();
+            },
+            error: function (xhr) {
+                log('Init request failed: ' + xhr.statusText, 'error');
+                $btn.prop('disabled', false);
+            }
+        });
+    }
+
+    /**
+     * Sync pages — single session (consolidated format, no per-store-view loop).
+     */
+    function syncPages() {
+        var $btn = $('#emporiqa-sync-pages-btn');
+        $btn.prop('disabled', true);
+        updateProgress('pages', 0);
+        log('Starting page sync...');
+
+        $.ajax({
+            url: syncUrl,
+            type: 'POST',
+            data: { step: 'init', entity: 'pages', form_key: FORM_KEY },
+            dataType: 'json',
+            success: function (initData) {
+                if (!initData.success) {
+                    log('Init failed: ' + (initData.error || 'Unknown error'), 'error');
+                    $btn.prop('disabled', false);
+                    return;
+                }
+
+                var sessionId = initData.session_id;
+                var totalCount = initData.total_count;
+                var batchSize = initData.batch_size;
+                var offset = 0;
+                var totalSent = 0;
+
+                log('Found ' + totalCount + ' pages (session: ' + (sessionId || 'none') + ')');
+
+                function processBatch() {
+                    if (offset >= totalCount) {
+                        $.ajax({
+                            url: syncUrl,
+                            type: 'POST',
+                            data: { step: 'complete', entity: 'pages', session_id: sessionId, form_key: FORM_KEY },
+                            dataType: 'json',
+                            success: function () {
+                                updateProgress('pages', 100);
+                                log('Page sync completed! (' + totalSent + ' events sent). Pages will be processed and available in Emporiqa within a few minutes — check progress at https://emporiqa.com/platform/pages/', 'success');
+                            },
+                            complete: function () {
+                                $btn.prop('disabled', false);
+                            }
+                        });
+                        return;
+                    }
+
+                    $.ajax({
+                        url: syncUrl,
+                        type: 'POST',
+                        data: {
+                            step: 'batch',
+                            entity: 'pages',
+                            session_id: sessionId,
+                            offset: offset,
+                            form_key: FORM_KEY
+                        },
+                        dataType: 'json',
+                        success: function (batchData) {
+                            if (!batchData.success) {
+                                log('Batch error at offset ' + offset, 'error');
+                            }
+                            var sent = batchData.events_sent || 0;
+                            totalSent += sent;
+                            offset = batchData.offset || offset + batchSize;
+
+                            var pct = Math.min(100, (offset / totalCount) * 100);
+                            updateProgress('pages', pct);
+                            log('Batch: ' + sent + ' events (offset: ' + offset + '/' + totalCount + ')');
+                            processBatch();
+                        },
+                        error: function (xhr) {
+                            log('Batch request failed: ' + xhr.statusText, 'error');
+                            releaseLock('pages');
+                            $btn.prop('disabled', false);
+                        }
+                    });
+                }
+
+                processBatch();
+            },
+            error: function (xhr) {
+                log('Init request failed: ' + xhr.statusText, 'error');
+                $btn.prop('disabled', false);
+            }
+        });
+    }
+
+    $('#emporiqa-sync-products-btn').on('click', function () { syncProducts(); });
+    $('#emporiqa-sync-pages-btn').on('click', function () { syncPages(); });
+});
+</script>

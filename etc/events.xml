@@ -1,0 +1,35 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="urn:magento:framework:Event/etc/events.xsd">
+    <event name="catalog_product_save_after">
+        <observer name="emporiqa_product_save" instance="Emporiqa\ChatAssistant\Observer\ProductSaveObserver"/>
+    </event>
+    <event name="catalog_product_delete_before">
+        <observer name="emporiqa_product_delete" instance="Emporiqa\ChatAssistant\Observer\ProductDeleteObserver"/>
+    </event>
+    <event name="cms_page_save_after">
+        <observer name="emporiqa_page_save" instance="Emporiqa\ChatAssistant\Observer\CmsPageSaveObserver"/>
+    </event>
+    <event name="cms_page_delete_before">
+        <observer name="emporiqa_page_delete" instance="Emporiqa\ChatAssistant\Observer\CmsPageDeleteObserver"/>
+    </event>
+    <event name="sales_order_save_after">
+        <observer name="emporiqa_order_complete" instance="Emporiqa\ChatAssistant\Observer\OrderCompleteObserver"/>
+    </event>
+    <event name="checkout_submit_all_after">
+        <observer name="emporiqa_checkout_session" instance="Emporiqa\ChatAssistant\Observer\CheckoutSessionObserver"/>
+        <observer name="emporiqa_order_stock_sync" instance="Emporiqa\ChatAssistant\Observer\OrderStockSyncObserver"/>
+    </event>
+    <event name="cataloginventory_stock_item_save_after">
+        <observer name="emporiqa_stock_change" instance="Emporiqa\ChatAssistant\Observer\StockChangeObserver"/>
+    </event>
+    <event name="order_cancel_after">
+        <observer name="emporiqa_cancel_stock_sync" instance="Emporiqa\ChatAssistant\Observer\OrderStockSyncObserver"/>
+    </event>
+    <event name="sales_order_creditmemo_save_after">
+        <observer name="emporiqa_creditmemo_stock_sync" instance="Emporiqa\ChatAssistant\Observer\OrderStockSyncObserver"/>
+    </event>
+    <event name="sales_order_shipment_save_after">
+        <observer name="emporiqa_shipment_stock_sync" instance="Emporiqa\ChatAssistant\Observer\OrderStockSyncObserver"/>
+    </event>
+</config>

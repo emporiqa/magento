@@ -1,0 +1,43 @@
+parameters:
+    level: 5
+    treatPhpDocTypesAsCertain: false
+    paths:
+        - .
+    excludePaths:
+        - Test/*
+    ignoreErrors:
+        # Magento magic getters/setters on DataObject subclasses
+        - '#Call to an undefined method Magento\\Framework\\Event::(getObject|getProduct|getOrder)\(\)#'
+        - message: '#Call to an undefined method Magento\\Framework\\DataObject::(getId|getName)\(\)#'
+          reportUnmatched: false
+        - '#Call to an undefined method Magento\\Catalog\\Api\\Data\\ProductInterface::(getTypeInstance|getData|getPrice)\(\)#'
+        - '#Call to an undefined method Magento\\Catalog\\Model\\Product::(getName|getDescription|getShortDescription|getImage|getUrlKey|getSpecialPrice|getSpecialFromDate|getSpecialToDate|getMetaTitle|getMetaDescription)\(\)#'
+        - '#Call to an undefined method Magento\\Quote\\Model\\Quote\\Item::(getProductId|getQty)\(\)#'
+        - '#Call to an undefined method Magento\\Quote\\Model\\Quote\\Item\\AbstractItem::(getProductId|getQty)\(\)#'
+        - '#Call to an undefined method Magento\\Store\\Api\\Data\\StoreInterface::getBaseUrl\(\)#'
+        - '#Call to an undefined method Magento\\Framework\\View\\Result\\Page::setActiveMenu\(\)#'
+        - '#Call to an undefined method Magento\\Framework\\Model\\ResourceModel\\Db\\AbstractDb::saveAttribute\(\)#'
+        - '#Call to an undefined method Magento\\Eav\\Model\\Entity\\Attribute\\AbstractAttribute::getStoreLabel\(\)#'
+        - '#Call to an undefined method Magento\\Catalog\\Model\\Product\\Type\\AbstractType::getUsedProducts\(\)#'
+        # Magento accepts Phrase for string params via __toString
+        - '#Parameter \#1 \$prefix of method Magento\\Framework\\View\\Page\\Title::prepend\(\) expects string, Magento\\Framework\\Phrase given#'
+        # Magento addAttributeToFilter accepts mixed condition types
+        - '#Parameter \#2 \$condition of method Magento\\Catalog\\Model\\ResourceModel\\Product\\Collection::addAttributeToFilter\(\) expects array\|null, int given#'
+        # Quote::addProduct works with ProductInterface in practice
+        - '#Parameter \#1 \$product of method Magento\\Quote\\Model\\Quote::addProduct\(\) expects Magento\\Catalog\\Model\\Product, Magento\\Catalog\\Api\\Data\\ProductInterface given#'
+        # Magento HTTP request methods available on concrete implementation
+        - '#Call to an undefined method Magento\\Framework\\App\\RequestInterface::(getContent|getHeader)\(\)#'
+        # Magento Order/Page interface magic methods
+        - '#Call to an undefined method Magento\\Sales\\Api\\Data\\OrderInterface::getAllVisibleItems\(\)#'
+        - '#Call to an undefined method Magento\\Cms\\Api\\Data\\PageInterface::getStoreId\(\)#'
+        # Magento Store interface methods available on concrete Store model
+        - '#Call to an undefined method Magento\\Store\\Api\\Data\\StoreInterface::(getCurrentCurrencyCode|getAvailableCurrencyCodes|getBaseCurrencyCode|getBaseCurrency|getWebsite)\(\)#'
+        # Configurable product type methods
+        - '#Call to an undefined method Magento\\Catalog\\Model\\Product\\Type\\AbstractType::getConfigurableAttributesAsArray\(\)#'
+        # CMS Page concrete model methods available via interface
+        - '#Call to an undefined method Magento\\Cms\\Api\\Data\\PageInterface::(getOrigData|isObjectNew)\(\)#'
+        # Magento auto-generated factory classes
+        - message: '#unknown class Magento\\Sales\\Setup\\SalesSetupFactory#'
+          reportUnmatched: false
+        - message: '#invalid type Magento\\Sales\\Setup\\SalesSetupFactory#'
+          reportUnmatched: false

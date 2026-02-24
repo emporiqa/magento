@@ -1,0 +1,31 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Store:etc/config.xsd">
+    <default>
+        <emporiqa>
+            <general>
+                <enabled>0</enabled>
+                <store_id/>
+                <webhook_secret backend_model="Magento\Config\Model\Config\Backend\Encrypted"/>
+                <enabled_store_views/>
+            </general>
+            <sync>
+                <sync_products>1</sync_products>
+                <sync_pages>1</sync_pages>
+                <brand_attribute/>
+            </sync>
+            <order_tracking>
+                <enabled>1</enabled>
+                <require_email>1</require_email>
+            </order_tracking>
+            <widget>
+                <cart_enabled>1</cart_enabled>
+                <channel/>
+            </widget>
+            <advanced>
+                <webhook_url>https://emporiqa.com/webhooks/sync</webhook_url>
+                <batch_size>50</batch_size>
+            </advanced>
+        </emporiqa>
+    </default>
+</config>

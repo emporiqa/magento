@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="urn:magento:framework-message-queue:etc/topology.xsd">
+    <exchange name="emporiqa.webhook.exchange" type="topic" connection="db">
+        <binding id="emporiqa.webhook.binding"
+                 topic="emporiqa.webhook.send"
+                 destinationType="queue"
+                 destination="emporiqa.webhook.queue"/>
+        <binding id="emporiqa.stock.sync.binding"
+                 topic="emporiqa.stock.sync"
+                 destinationType="queue"
+                 destination="emporiqa.stock.sync.queue"/>
+    </exchange>
+</config>

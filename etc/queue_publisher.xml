@@ -1,0 +1,10 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="urn:magento:framework-message-queue:etc/publisher.xsd">
+    <publisher topic="emporiqa.webhook.send">
+        <connection name="db" exchange="emporiqa.webhook.exchange"/>
+    </publisher>
+    <publisher topic="emporiqa.stock.sync">
+        <connection name="db" exchange="emporiqa.webhook.exchange"/>
+    </publisher>
+</config>

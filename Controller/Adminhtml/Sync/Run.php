@@ -1,0 +1,181 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Emporiqa\ChatAssistant\Controller\Adminhtml\Sync;
+
+use Emporiqa\ChatAssistant\Model\Config;
+use Emporiqa\ChatAssistant\Model\PageFormatter;
+use Emporiqa\ChatAssistant\Model\ProductFormatter;
+use Emporiqa\ChatAssistant\Model\WebhookClient;
+use Magento\Backend\App\Action;
+use Magento\Backend\App\Action\Context;
+use Magento\Catalog\Model\Product\Attribute\Source\Status;
+use Magento\Catalog\Model\Product\Visibility;
+use Magento\Catalog\Model\ResourceModel\Product\CollectionFactory as ProductCollectionFactory;
+use Magento\Cms\Model\ResourceModel\Page\CollectionFactory as PageCollectionFactory;
+use Magento\Framework\App\CacheInterface;
+use Magento\Framework\App\Action\HttpPostActionInterface;
+use Magento\Framework\Controller\Result\JsonFactory;
+
+class Run extends Action implements HttpPostActionInterface
+{
+    public const ADMIN_RESOURCE = 'Emporiqa_ChatAssistant::sync';
+
+    private const LOCK_TTL = 600;
+
+    public function __construct(
+        Context $context,
+        private Config $config,
+        private WebhookClient $webhookClient,
+        private ProductFormatter $productFormatter,
+        private PageFormatter $pageFormatter,
+        private ProductCollectionFactory $productCollectionFactory,
+        private PageCollectionFactory $pageCollectionFactory,
+        private JsonFactory $jsonFactory,
+        private CacheInterface $cache,
+    ) {
+        parent::__construct($context);
+    }
+
+    public function execute()
+    {
+        $request = $this->getRequest();
+        $step = $request->getParam('step', 'init');
+        $entity = $request->getParam('entity', 'products');
+        $sessionId = $request->getParam('session_id');
+        $offset = (int) $request->getParam('offset', 0);
+        $batchSize = $this->config->getBatchSize();
+
+        try {
+            switch ($step) {
+                case 'init':
+                    return $this->handleInit($entity, $batchSize);
+                case 'batch':
+                    return $this->handleBatch($entity, $sessionId, $offset, $batchSize);
+                case 'complete':
+                    return $this->handleComplete($entity, $sessionId);
+                default:
+                    return $this->jsonFactory->create()->setData([
+                        'success' => false,
+                        'error' => 'Invalid step',
+                    ]);
+            }
+        } catch (\Throwable $e) {
+            return $this->jsonFactory->create()->setData([
+                'success' => false,
+                'error' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    private function handleInit(
+        string $entity,
+        int $batchSize,
+    ): \Magento\Framework\Controller\Result\Json {
+        $lockKey = 'emporiqa_sync_lock_' . $entity;
+        if ($this->cache->load($lockKey)) {
+            return $this->jsonFactory->create()->setData([
+                'success' => false,
+                'error' => 'A sync is already in progress for ' . $entity,
+            ]);
+        }
+
+        $totalCount = $entity === 'products'
+            ? $this->getProductCount()
+            : $this->getPageCount();
+
+        $sessionId = $this->webhookClient->startSyncSession($entity);
+
+        $this->cache->save('1', $lockKey, [], self::LOCK_TTL);
+
+        return $this->jsonFactory->create()->setData([
+            'success' => true,
+            'session_id' => $sessionId,
+            'total_count' => $totalCount,
+            'batch_size' => $batchSize,
+        ]);
+    }
+
+    private function handleBatch(
+        string $entity,
+        ?string $sessionId,
+        int $offset,
+        int $batchSize,
+    ): \Magento\Framework\Controller\Result\Json {
+        $events = [];
+
+        if ($entity === 'products') {
+            $collection = $this->productCollectionFactory->create();
+            $collection->addAttributeToSelect(['entity_id', 'type_id', 'sku', 'status', 'visibility']);
+            $collection->addAttributeToFilter('status', Status::STATUS_ENABLED);
+            $collection->addAttributeToFilter('visibility', ['neq' => Visibility::VISIBILITY_NOT_VISIBLE]);
+            $collection->setPageSize($batchSize);
+            $collection->setCurPage((int) floor($offset / $batchSize) + 1);
+
+            foreach ($collection as $product) {
+                $productEvents = $this->productFormatter->format($product);
+                array_push($events, ...$productEvents);
+            }
+        } else {
+            $collection = $this->pageCollectionFactory->create();
+            $collection->addFieldToFilter('is_active', 1);
+            $collection->setPageSize($batchSize);
+            $collection->setCurPage((int) floor($offset / $batchSize) + 1);
+
+            foreach ($collection as $page) {
+                $pageEvents = $this->pageFormatter->format($page);
+                array_push($events, ...$pageEvents);
+            }
+        }
+
+        if ($sessionId) {
+            foreach ($events as &$event) {
+                $event['data']['sync_session_id'] = $sessionId;
+            }
+            unset($event);
+        }
+
+        $success = true;
+        if (!empty($events)) {
+            $success = $this->webhookClient->sendBatchEvents($events);
+        }
+
+        return $this->jsonFactory->create()->setData([
+            'success' => $success,
+            'events_sent' => count($events),
+            'offset' => $offset + $batchSize,
+        ]);
+    }
+
+    private function handleComplete(
+        string $entity,
+        ?string $sessionId,
+    ): \Magento\Framework\Controller\Result\Json {
+        $this->cache->remove('emporiqa_sync_lock_' . $entity);
+
+        $success = true;
+        if ($sessionId) {
+            $success = $this->webhookClient->completeSyncSession($sessionId, $entity);
+        }
+
+        return $this->jsonFactory->create()->setData([
+            'success' => $success,
+        ]);
+    }
+
+    private function getProductCount(): int
+    {
+        $collection = $this->productCollectionFactory->create();
+        $collection->addAttributeToFilter('status', Status::STATUS_ENABLED);
+        $collection->addAttributeToFilter('visibility', ['neq' => Visibility::VISIBILITY_NOT_VISIBLE]);
+        return $collection->getSize();
+    }
+
+    private function getPageCount(): int
+    {
+        $collection = $this->pageCollectionFactory->create();
+        $collection->addFieldToFilter('is_active', 1);
+        return $collection->getSize();
+    }
+}

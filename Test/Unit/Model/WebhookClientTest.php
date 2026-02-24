@@ -1,0 +1,295 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Emporiqa\ChatAssistant\Test\Unit\Model;
+
+use Emporiqa\ChatAssistant\Model\Config;
+use Emporiqa\ChatAssistant\Model\WebhookClient;
+use Magento\Framework\HTTP\Client\Curl;
+use Magento\Framework\HTTP\Client\CurlFactory;
+use PHPUnit\Framework\MockObject\MockObject;
+use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
+
+class WebhookClientTest extends TestCase
+{
+    private WebhookClient $webhookClient;
+    private Config&MockObject $config;
+    private CurlFactory&MockObject $curlFactory;
+    private Curl&MockObject $curl;
+    private LoggerInterface&MockObject $logger;
+
+    protected function setUp(): void
+    {
+        $this->config = $this->createMock(Config::class);
+        $this->curlFactory = $this->createMock(CurlFactory::class);
+        $this->curl = $this->createMock(Curl::class);
+        $this->logger = $this->createMock(LoggerInterface::class);
+
+        $this->config->method('getWebhookEndpoint')->willReturn('https://emporiqa.com/webhooks/sync/store-1/');
+        $this->config->method('getWebhookSecret')->willReturn('test-secret');
+
+        $this->curlFactory->method('create')->willReturn($this->curl);
+
+        $this->webhookClient = new WebhookClient(
+            $this->config,
+            $this->curlFactory,
+            $this->logger,
+        );
+    }
+
+    public function testSendBatchEventsSuccess(): void
+    {
+        $events = [
+            ['type' => 'product.updated', 'data' => ['identification_number' => 'product-1']],
+        ];
+
+        $this->curl->expects($this->once())->method('post');
+        $this->curl->method('getStatus')->willReturn(200);
+
+        $this->assertTrue($this->webhookClient->sendBatchEvents($events));
+    }
+
+    public function testSendBatchEventsFailure(): void
+    {
+        $events = [
+            ['type' => 'product.updated', 'data' => ['identification_number' => 'product-1']],
+        ];
+
+        $this->curl->expects($this->once())->method('post');
+        $this->curl->method('getStatus')->willReturn(500);
+        $this->curl->method('getBody')->willReturn('Internal Server Error');
+
+        $this->logger->expects($this->once())->method('error');
+
+        $this->assertFalse($this->webhookClient->sendBatchEvents($events));
+    }
+
+    public function testSendBatchEventsEmpty(): void
+    {
+        $this->curl->expects($this->never())->method('post');
+        $this->assertTrue($this->webhookClient->sendBatchEvents([]));
+    }
+
+    public function testSendEventDelegatesToSendBatch(): void
+    {
+        $this->curl->expects($this->once())->method('post');
+        $this->curl->method('getStatus')->willReturn(200);
+
+        $result = $this->webhookClient->sendEvent('product.deleted', [
+            'identification_number' => 'product-1',
+        ]);
+
+        $this->assertTrue($result);
+    }
+
+    public function testSendBatchEventsSignsPayload(): void
+    {
+        $events = [
+            ['type' => 'product.updated', 'data' => ['test' => true]],
+        ];
+
+        $expectedPayload = json_encode(['events' => $events]);
+        $expectedSignature = hash_hmac('sha256', $expectedPayload, 'test-secret');
+
+        $this->curl->expects($this->exactly(2))->method('addHeader')
+            ->willReturnCallback(function (string $name, string $value) use ($expectedSignature) {
+                if ($name === 'X-Webhook-Signature') {
+                    $this->assertEquals($expectedSignature, $value);
+                }
+            });
+
+        $this->curl->method('getStatus')->willReturn(200);
+        $this->webhookClient->sendBatchEvents($events);
+    }
+
+    public function testSendBatchEventsCreatesFreshCurlPerCall(): void
+    {
+        $this->curlFactory->expects($this->exactly(2))->method('create')->willReturn($this->curl);
+        $this->curl->method('getStatus')->willReturn(200);
+
+        $events = [['type' => 'product.updated', 'data' => ['identification_number' => 'product-1']]];
+        $this->webhookClient->sendBatchEvents($events);
+        $this->webhookClient->sendBatchEvents($events);
+    }
+
+    public function testStartSyncSession(): void
+    {
+        $this->curl->expects($this->once())->method('post')
+            ->willReturnCallback(function (string $url, string $payload) {
+                $decoded = json_decode($payload, true);
+                $event = $decoded['events'][0];
+                $this->assertEquals('sync.start', $event['type']);
+                $this->assertEquals('products', $event['data']['entity']);
+                $this->assertArrayHasKey('session_id', $event['data']);
+                $this->assertCount(2, $event['data']);
+            });
+        $this->curl->method('getStatus')->willReturn(200);
+
+        $sessionId = $this->webhookClient->startSyncSession('products');
+
+        $this->assertNotNull($sessionId);
+        $this->assertStringStartsWith('products-', $sessionId);
+    }
+
+    public function testStartSyncSessionFailure(): void
+    {
+        $this->curl->expects($this->once())->method('post');
+        $this->curl->method('getStatus')->willReturn(500);
+        $this->curl->method('getBody')->willReturn('error');
+
+        $sessionId = $this->webhookClient->startSyncSession('products');
+
+        $this->assertNull($sessionId);
+    }
+
+    public function testCompleteSyncSession(): void
+    {
+        $this->curl->expects($this->once())->method('post')
+            ->willReturnCallback(function (string $url, string $payload) {
+                $decoded = json_decode($payload, true);
+                $event = $decoded['events'][0];
+                $this->assertEquals('sync.complete', $event['type']);
+                $this->assertEquals('products', $event['data']['entity']);
+                $this->assertEquals('session-123', $event['data']['session_id']);
+                $this->assertCount(2, $event['data']);
+            });
+        $this->curl->method('getStatus')->willReturn(200);
+
+        $result = $this->webhookClient->completeSyncSession('session-123', 'products');
+
+        $this->assertTrue($result);
+    }
+
+    public function testTestConnection(): void
+    {
+        $this->curl->expects($this->once())->method('post');
+        $this->curl->method('getStatus')->willReturn(200);
+        $this->curl->method('getBody')->willReturn('OK');
+
+        $result = $this->webhookClient->testConnection();
+
+        $this->assertTrue($result['success']);
+        $this->assertEquals(200, $result['status_code']);
+    }
+
+    public function testDryRunAppendsDryRunParam(): void
+    {
+        $events = [['type' => 'product.created', 'data' => ['identification_number' => 'product-1']]];
+
+        $this->curl->expects($this->once())->method('post')
+            ->willReturnCallback(function (string $url) {
+                $this->assertStringContainsString('?dry_run=true', $url);
+            });
+        $this->curl->method('getStatus')->willReturn(200);
+        $this->curl->method('getBody')->willReturn('{"status":"dry_run"}');
+
+        $result = $this->webhookClient->dryRun($events);
+
+        $this->assertTrue($result['success']);
+        $this->assertStringContainsString('dry_run=true', $result['url']);
+    }
+
+    public function testDryRunParsesSuccessResponse(): void
+    {
+        $events = [['type' => 'product.created', 'data' => ['identification_number' => 'product-1']]];
+        $dryRunResponse = json_encode([
+            'status' => 'dry_run',
+            'signature' => 'valid',
+            'events_validated' => 1,
+            'events' => [
+                [
+                    'type' => 'product.created',
+                    'valid' => true,
+                    'identification_number' => 'product-1',
+                    'sku' => 'SKU-1',
+                    'languages_detected' => ['en-us'],
+                    'channels_detected' => [''],
+                    'fields' => ['names' => true, 'descriptions' => true],
+                    'warnings' => [],
+                ],
+            ],
+        ]);
+
+        $this->curl->method('getStatus')->willReturn(200);
+        $this->curl->method('getBody')->willReturn($dryRunResponse);
+
+        $result = $this->webhookClient->dryRun($events);
+
+        $this->assertTrue($result['success']);
+        $this->assertEquals('dry_run', $result['dry_run']['status']);
+        $this->assertEquals('valid', $result['dry_run']['signature']);
+        $this->assertCount(1, $result['dry_run']['events']);
+        $this->assertTrue($result['dry_run']['events'][0]['valid']);
+    }
+
+    public function testDryRunHandles401BadSignature(): void
+    {
+        $events = [['type' => 'product.created', 'data' => ['identification_number' => 'product-1']]];
+
+        $this->curl->method('getStatus')->willReturn(401);
+        $this->curl->method('getBody')->willReturn('{"error":"Invalid signature"}');
+
+        $result = $this->webhookClient->dryRun($events);
+
+        $this->assertFalse($result['success']);
+        $this->assertEquals(401, $result['status_code']);
+    }
+
+    public function testDryRunHandles400BadPayload(): void
+    {
+        $events = [['type' => 'product.created', 'data' => ['identification_number' => 'product-1']]];
+
+        $this->curl->method('getStatus')->willReturn(400);
+        $this->curl->method('getBody')->willReturn('{"error":"Missing required field: sku"}');
+
+        $result = $this->webhookClient->dryRun($events);
+
+        $this->assertFalse($result['success']);
+        $this->assertEquals(400, $result['status_code']);
+    }
+
+    public function testDryRunHandlesNetworkFailure(): void
+    {
+        $events = [['type' => 'product.created', 'data' => ['identification_number' => 'product-1']]];
+
+        $this->curl->method('post')->willThrowException(new \Exception('Connection timed out'));
+
+        $result = $this->webhookClient->dryRun($events);
+
+        $this->assertFalse($result['success']);
+        $this->assertEquals('Connection timed out', $result['error']);
+    }
+
+    public function testDryRunSignsPayload(): void
+    {
+        $events = [['type' => 'product.created', 'data' => ['test' => true]]];
+        $expectedPayload = json_encode(['events' => $events]);
+        $expectedSignature = hash_hmac('sha256', $expectedPayload, 'test-secret');
+
+        $this->curl->expects($this->exactly(2))->method('addHeader')
+            ->willReturnCallback(function (string $name, string $value) use ($expectedSignature) {
+                if ($name === 'X-Webhook-Signature') {
+                    $this->assertEquals($expectedSignature, $value);
+                }
+            });
+        $this->curl->method('getStatus')->willReturn(200);
+        $this->curl->method('getBody')->willReturn('{}');
+
+        $this->webhookClient->dryRun($events);
+    }
+
+    public function testDryRunMissingConfig(): void
+    {
+        $config = $this->createMock(Config::class);
+        $config->method('getWebhookEndpoint')->willReturn('');
+        $config->method('getWebhookSecret')->willReturn('');
+
+        $client = new WebhookClient($config, $this->curlFactory, $this->logger);
+        $result = $client->dryRun([['type' => 'product.created', 'data' => []]]);
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('not configured', $result['error']);
+    }
+}
