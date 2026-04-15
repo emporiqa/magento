@@ -17,9 +17,6 @@ class Config
     private const XML_PATH_SYNC_PRODUCTS = 'emporiqa/sync/sync_products';
     private const XML_PATH_SYNC_PAGES = 'emporiqa/sync/sync_pages';
     private const XML_PATH_BATCH_SIZE = 'emporiqa/advanced/batch_size';
-    private const XML_PATH_CART_ENABLED = 'emporiqa/widget/cart_enabled';
-    private const XML_PATH_ORDER_TRACKING_ENABLED = 'emporiqa/order_tracking/enabled';
-    private const XML_PATH_ORDER_TRACKING_REQUIRE_EMAIL = 'emporiqa/order_tracking/require_email';
     private const XML_PATH_BRAND_ATTRIBUTE = 'emporiqa/sync/brand_attribute';
 
     public function __construct(
@@ -70,21 +67,6 @@ class Config
     {
         $value = (int) $this->scopeConfig->getValue(self::XML_PATH_BATCH_SIZE);
         return max(1, min(500, $value ?: 50));
-    }
-
-    public function isCartEnabled(): bool
-    {
-        return $this->scopeConfig->isSetFlag(self::XML_PATH_CART_ENABLED);
-    }
-
-    public function isOrderTrackingEnabled(): bool
-    {
-        return $this->scopeConfig->isSetFlag(self::XML_PATH_ORDER_TRACKING_ENABLED);
-    }
-
-    public function isOrderTrackingEmailRequired(): bool
-    {
-        return $this->scopeConfig->isSetFlag(self::XML_PATH_ORDER_TRACKING_REQUIRE_EMAIL);
     }
 
     public function getBrandAttribute(): string

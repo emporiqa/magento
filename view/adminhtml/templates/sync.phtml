@@ -18,14 +18,9 @@ $syncPagesEnabled = $block->isSyncPagesEnabled();
 ?>
 <div class="emporiqa-sync-dashboard">
 
-    <div class="emporiqa-info-banner">
-        Before your first sync, configure your LLM provider and API key in your
-        <a href="https://emporiqa.com/platform/store-settings/?tab=integration#llm-provider" target="_blank">Emporiqa dashboard under Settings &rarr; Store Integration &rarr; Language Model &amp; API Key</a>.
-    </div>
-
     <?php if (!$isConfigured): ?>
     <div class="emporiqa-warning-banner">
-        Store ID or Webhook Secret is missing.
+        Store ID or Connection Secret is missing.
         <a href="<?= $escaper->escapeUrl($configUrl) ?>">Go to Configuration</a> to complete the setup.
     </div>
     <?php endif; ?>

@@ -14,14 +14,6 @@
                 <sync_pages>1</sync_pages>
                 <brand_attribute/>
             </sync>
-            <order_tracking>
-                <enabled>1</enabled>
-                <require_email>1</require_email>
-            </order_tracking>
-            <widget>
-                <cart_enabled>1</cart_enabled>
-                <channel/>
-            </widget>
             <advanced>
                 <webhook_url>https://emporiqa.com/webhooks/sync</webhook_url>
                 <batch_size>50</batch_size>

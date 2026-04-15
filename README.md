@@ -6,10 +6,6 @@ Customers can discover products, ask questions, add items to their cart, and che
 
 > **[Full Documentation](https://emporiqa.com/docs/magento/)** · **[Live Demo](https://demo.emporiqa.com)** · **[Emporiqa Platform](https://emporiqa.com)**
 
-## Setup Video
-
-[![Emporiqa for Magento — Setup Guide](https://img.youtube.com/vi/ZjbHw2k2QKc/maxresdefault.jpg)](https://www.youtube.com/watch?v=ZjbHw2k2QKc)
-
 ## Features
 
 - **Chat Widget**: Embeds the Emporiqa chat widget on all enabled store views
@@ -67,41 +63,25 @@ Navigate to **Stores > Configuration > Emporiqa > Chat Assistant**.
 |---------|-------------|
 | Enabled | Master toggle for the module |
 | Store ID | Your Emporiqa store identifier ([find it here](https://emporiqa.com/platform/store-settings/?tab=integration#integration-overview)) |
-| Webhook Secret | HMAC-SHA256 signing key ([find it here](https://emporiqa.com/platform/store-settings/?tab=integration#integration-overview)) |
+| Connection Secret | HMAC-SHA256 signing key ([find it here](https://emporiqa.com/platform/store-settings/?tab=integration#integration-overview)) |
 | Enabled Store Views | Store views to sync and display the widget on |
+| Order Tracking URL | Auto-generated, read-only. Copy this into your [Emporiqa dashboard](https://emporiqa.com/platform/store-settings/?tab=integration#order-tracking) |
 
-### Sync Settings
-
-| Setting | Description |
-|---------|-------------|
-| Sync Products | Enable/disable product sync |
-| Sync CMS Pages | Enable/disable page sync |
-| Brand Attribute | Product attribute to use as brand (leave empty if unused) |
-
-### Order Tracking
-
-| Setting | Default | Description |
-|---------|---------|-------------|
-| Enabled | Yes | Allow the assistant to look up order status |
-| Require Email | Yes | Verify billing email before returning order data |
-| Tracking URL | Auto-generated | Copy this into your [Emporiqa dashboard](https://emporiqa.com/platform/store-settings/?tab=integration#order-tracking) |
-
-### Widget Settings
-
-| Setting | Description |
-|---------|-------------|
-| Cart Operations | Allow the chat widget to add/update/remove cart items |
+Order tracking is always enabled and always verifies the customer's billing email — no toggles required.
 
 ### Advanced
 
 | Setting | Default | Description |
 |---------|---------|-------------|
+| Sync Products | Yes | Product sync toggle — leave on unless you specifically want to stop propagating product changes |
+| Sync CMS Pages | Yes | CMS page sync toggle — leave on unless you specifically want to stop propagating page changes |
+| Brand Attribute | *(empty)* | Magento product attribute to use as brand. Leave empty if your catalog does not use brands |
 | Webhook URL | `https://emporiqa.com/webhooks/sync` | Only change for custom instances |
 | Batch Size | 50 | Items per webhook request (max 500) |
 
 ## Quick Start
 
-1. Enter your **Store ID** and **Webhook Secret**
+1. Enter your **Store ID** and **Connection Secret**
 2. Select the store views you want to sync
 3. Go to **Emporiqa > Sync Dashboard** and click **Test Connection**
 4. Run initial sync:
@@ -315,11 +295,11 @@ The assistant can look up order status during chat conversations. When a custome
 | `user_id` | string | No | Customer ID (if identified) |
 | `verification_fields` | object | No | e.g. `{"email": "john@example.com"}` |
 
-The `X-Emporiqa-Signature` header contains an HMAC-SHA256 signature of the request body, signed with your webhook secret. Requests older than 5 minutes are rejected.
+The `X-Emporiqa-Signature` header contains an HMAC-SHA256 signature of the request body, signed with your connection secret. Requests older than 5 minutes are rejected.
 
 ### Email Verification
 
-When enabled (default), the customer's email must match the order's billing email before any data is returned. If they don't match, a 404 is returned to avoid leaking order existence.
+Email verification is always required — the customer's email must match the order's billing email before any data is returned. If they don't match, a 404 is returned to avoid leaking order existence.
 
 ### Setup in Emporiqa
 
@@ -360,7 +340,7 @@ All webhook events use the consolidated format: one event per entity with transl
 
 ### Connection Test Fails
 
-1. Verify your Store ID and Webhook Secret in the Emporiqa dashboard
+1. Verify your Store ID and Connection Secret in the Emporiqa dashboard
 2. Check that your server can make outbound HTTPS requests
 3. Review `var/log/system.log` for detailed error messages
 

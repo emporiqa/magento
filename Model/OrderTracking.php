@@ -24,10 +24,6 @@ class OrderTracking implements OrderTrackingInterface
 
     public function track(): array
     {
-        if (!$this->config->isOrderTrackingEnabled()) {
-            return ['error' => 'Order tracking is disabled'];
-        }
-
         $rawBody = $this->request->getContent();
         $signature = $this->request->getHeader('X-Emporiqa-Signature');
 
@@ -56,13 +52,11 @@ class OrderTracking implements OrderTrackingInterface
                 return ['error' => 'Order not found'];
             }
 
-            if ($this->config->isOrderTrackingEmailRequired()) {
-                $verificationEmail = $payload['verification_fields']['email'] ?? null;
-                $billingEmail = $order->getBillingAddress()?->getEmail();
+            $verificationEmail = $payload['verification_fields']['email'] ?? null;
+            $billingEmail = $order->getBillingAddress()?->getEmail();
 
-                if ($verificationEmail === null || strtolower((string) $verificationEmail) !== strtolower((string) $billingEmail)) {
-                    return ['error' => 'Email verification failed'];
-                }
+            if ($verificationEmail === null || strtolower((string) $verificationEmail) !== strtolower((string) $billingEmail)) {
+                return ['error' => 'Email verification failed'];
             }
 
             $items = [];

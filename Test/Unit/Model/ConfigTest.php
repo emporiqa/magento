@@ -126,7 +126,7 @@ class ConfigTest extends TestCase
     public function testGetLanguageCode(): void
     {
         $this->scopeConfig->method('getValue')
-            ->willReturnCallback(function (string $path, ?string $scopeType = null, ?string $scopeCode = null) {
+            ->willReturnCallback(function (string $path, ?string $scopeType = null, mixed $scopeCode = null) {
                 if ($path === 'general/locale/code') {
                     return match ($scopeCode) {
                         1 => 'en_US',
@@ -191,42 +191,6 @@ class ConfigTest extends TestCase
             'https://emporiqa.com/webhooks/sync/store-abc/',
             $this->config->getWebhookEndpoint()
         );
-    }
-
-    public function testIsOrderTrackingEnabled(): void
-    {
-        $this->scopeConfig->method('isSetFlag')
-            ->with('emporiqa/order_tracking/enabled')
-            ->willReturn(true);
-
-        $this->assertTrue($this->config->isOrderTrackingEnabled());
-    }
-
-    public function testIsOrderTrackingDisabled(): void
-    {
-        $this->scopeConfig->method('isSetFlag')
-            ->with('emporiqa/order_tracking/enabled')
-            ->willReturn(false);
-
-        $this->assertFalse($this->config->isOrderTrackingEnabled());
-    }
-
-    public function testIsOrderTrackingEmailRequired(): void
-    {
-        $this->scopeConfig->method('isSetFlag')
-            ->with('emporiqa/order_tracking/require_email')
-            ->willReturn(true);
-
-        $this->assertTrue($this->config->isOrderTrackingEmailRequired());
-    }
-
-    public function testIsOrderTrackingEmailNotRequired(): void
-    {
-        $this->scopeConfig->method('isSetFlag')
-            ->with('emporiqa/order_tracking/require_email')
-            ->willReturn(false);
-
-        $this->assertFalse($this->config->isOrderTrackingEmailRequired());
     }
 
     public function testGetBrandAttribute(): void

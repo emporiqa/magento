@@ -104,11 +104,6 @@ class Widget extends Template implements IdentityInterface
         );
     }
 
-    public function isCartEnabled(): bool
-    {
-        return $this->config->isCartEnabled();
-    }
-
     public function getWidgetConfigJson(): string
     {
         $config = [
@@ -118,7 +113,6 @@ class Widget extends Template implements IdentityInterface
             'language' => $this->getLanguage(),
             'currency' => $this->getCurrency(),
             'channel' => $this->getChannel(),
-            'cartEnabled' => $this->isCartEnabled(),
         ];
 
         return json_encode(

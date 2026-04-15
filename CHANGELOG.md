@@ -2,6 +2,21 @@
 
 All notable changes to the Emporiqa Magento 2 module will be documented in this file.
 
+## [1.0.2] - 2026-04-15
+
+### Changed
+
+- Renamed "Webhook Secret" to "Connection Secret" in the admin UI for clarity. The config key (`emporiqa/general/webhook_secret`) is unchanged, so existing installations keep working without reconfiguration.
+- Order tracking is always enabled and always verifies the billing email. Removed the "Order Tracking Enabled" and "Require Email Verification" admin toggles.
+- Cart operations are always enabled. Removed the "Cart Operations Enabled" admin toggle (and the now-empty Widget Settings section).
+- Moved the read-only "Order Tracking URL" field into the General Settings group and removed the now-empty Order Tracking section.
+- Merged "Sync Settings" into "Advanced". Sync Products, Sync CMS Pages, and Brand Attribute now live under Advanced alongside Webhook URL and Batch Size. Product and page sync remain enabled by default. Storage paths for these fields (`emporiqa/sync/*`) are preserved via `<config_path>`, so existing stored values carry over without migration.
+- Removed the LLM provider setup banner from the Sync Dashboard and the General Settings comment — no LLM provider configuration is needed anymore.
+
+### Fixed
+
+- Browsers no longer autofill the admin user's saved credentials into the Store ID and Connection Secret fields (`autocomplete="new-password"` applied via a frontend model).
+
 ## [1.0.1] - 2026-03-28
 
 ### Fixed

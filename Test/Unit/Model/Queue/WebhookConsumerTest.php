@@ -33,9 +33,13 @@ class WebhookConsumerTest extends TestCase
             ['type' => 'product.updated', 'data' => ['identification_number' => 'product-1']],
         ];
 
+        // Consumer decodes with associative=false to preserve empty objects `{}`
+        // (see 1.0.1 fix), so events reach the client as stdClass instances.
+        $expected = json_decode(json_encode($events), false);
+
         $this->webhookClient->expects($this->once())
             ->method('sendBatchEvents')
-            ->with($events)
+            ->with($expected)
             ->willReturn(true);
 
         $this->logger->expects($this->never())->method('error');
