@@ -2,6 +2,12 @@
 
 All notable changes to the Emporiqa Magento 2 module will be documented in this file.
 
+## [1.0.3] - 2026-05-11
+
+### Fixed
+
+- Tier prices in the product sync webhook are now filtered to the public catalog. Tiers bound to a specific Adobe Commerce B2B customer group are dropped — only the all-customer-groups tier (`CUST_GROUP_ALL`) is exposed. Tiers scoped to a different website in a multi-website install are also dropped; the emulated store's website and global ("All Websites") tiers are kept.
+
 ## [1.0.2] - 2026-04-15
 
 ### Changed
