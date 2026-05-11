@@ -7,6 +7,8 @@ All notable changes to the Emporiqa Magento 2 module will be documented in this 
 ### Fixed
 
 - Tier prices in the product sync webhook are now filtered to the public catalog. Tiers bound to a specific Adobe Commerce B2B customer group are dropped — only the all-customer-groups tier (`CUST_GROUP_ALL`) is exposed. Tiers scoped to a different website in a multi-website install are also dropped; the emulated store's website and global ("All Websites") tiers are kept.
+- Configurable parent prices are no longer double-converted on store views whose display currency differs from the base currency. Magento's `Configurable\Price::getFinalPrice()` returns the value already converted to the display currency, so the formatter now reverses that to the base currency before applying its own per-currency rate, producing correct USD/EUR entries for the same parent.
+- Configurable variations are re-fetched per emulated store view when formatting the variation event. Previously the child product was loaded once globally via `getUsedProducts()`, so its tier prices and store-scoped attributes were stale across channels with different websites or currencies — under website-scoped pricing this caused all tier prices to disappear from non-default channels.
 
 ## [1.0.2] - 2026-04-15
 

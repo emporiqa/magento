@@ -330,6 +330,63 @@ class ProductFormatterTest extends TestCase
         $this->assertEquals(92.0, $prices[1]['regular_price']);
     }
 
+    public function testConfigurableParentPriceNormalizedWhenDisplayCurrencyDiffersFromBase(): void
+    {
+        // Scenario: store has base currency USD, display currency EUR. Magento's
+        // Configurable\Price::getFinalPrice() returns the value already converted
+        // to the display currency (847.33 EUR for a 1199 USD product). Without
+        // the normalization fix, the formatter treats 847.33 as USD and then
+        // re-multiplies by the EUR rate → double-converted EUR of 598.81.
+        $baseCurrency = $this->createMock(Currency::class);
+        $baseCurrency->method('getRate')->willReturnCallback(
+            fn(string $currency) => match ($currency) {
+                'USD' => 1.0,
+                'EUR' => 0.7067,
+                default => 0.0,
+            }
+        );
+
+        $store = $this->createMock(Store::class);
+        $store->method('getCurrentCurrencyCode')->willReturn('EUR');
+        $store->method('getBaseCurrencyCode')->willReturn('USD');
+        $store->method('getAvailableCurrencyCodes')->willReturn(['USD', 'EUR']);
+        $store->method('getBaseCurrency')->willReturn($baseCurrency);
+        $store->method('getWebsiteId')->willReturn('1');
+
+        $storeManager = $this->createMock(StoreManagerInterface::class);
+        $storeManager->method('getStore')->willReturn($store);
+
+        $formatter = new ProductFormatter(
+            $this->config,
+            $storeManager,
+            $this->stockRegistry,
+            $this->emulation,
+            $this->categoryCollectionFactory,
+            $this->logger,
+            $this->productRepository,
+            $this->taxHelper,
+        );
+
+        // Configurable parent whose getFinalPrice returns the display-currency
+        // value (847.33 EUR), not the base value (1199 USD).
+        $product = $this->createConfigurableProductForPriceTest(557, 'SKU-557', 847.33);
+        $this->productRepository->method('getById')->willReturn($product);
+
+        $stockItem = $this->createMock(StockItemInterface::class);
+        $stockItem->method('getIsInStock')->willReturn(true);
+        $stockItem->method('getManageStock')->willReturn(false);
+        $this->stockRegistry->method('getStockItem')->willReturn($stockItem);
+
+        $events = $formatter->format($product);
+        $prices = $events[0]['data']['prices'][''];
+
+        $this->assertCount(2, $prices);
+        $this->assertEquals('USD', $prices[0]['currency']);
+        $this->assertEqualsWithDelta(1199.0, $prices[0]['current_price'], 0.01);
+        $this->assertEquals('EUR', $prices[1]['currency']);
+        $this->assertEqualsWithDelta(847.33, $prices[1]['current_price'], 0.01);
+    }
+
     public function testChannelFieldInEvent(): void
     {
         $config = $this->createMock(Config::class);
@@ -832,6 +889,58 @@ class ProductFormatterTest extends TestCase
         $product->method('setStoreId')->willReturnSelf();
         $product->method('getTierPrices')->willReturn($tierPrices);
         $product->method('getWebsiteIds')->willReturn($websiteIds);
+
+        return $product;
+    }
+
+    /**
+     * Configurable parent stub for price tests: only needs to satisfy the
+     * formatStandalone path (treated as a non-configurable in this minimal
+     * test) — we just need getTypeId() === 'configurable' to flow into the
+     * display-currency normalization branch in buildPriceEntry.
+     *
+     * Note: This stub uses type 'configurable' so the type-id check matches,
+     * but we bypass formatConfigurable by configuring the formatter so that
+     * the configurable code path falls through to standalone-style price
+     * building. We achieve that by stubbing getTypeInstance to return an
+     * object that yields no children — see formatConfigurable's children loop.
+     */
+    private function createConfigurableProductForPriceTest(int $id, string $sku, float $finalPriceInDisplayCurrency): Product&MockObject
+    {
+        $typeInstance = $this->createMock(\Magento\ConfigurableProduct\Model\Product\Type\Configurable::class);
+        $typeInstance->method('getUsedProducts')->willReturn([]);
+        $typeInstance->method('getConfigurableAttributesAsArray')->willReturn([]);
+
+        $product = $this->getMockBuilder(Product::class)
+            ->disableOriginalConstructor()
+            ->addMethods(['getDescription'])
+            ->onlyMethods([
+                'getId', 'getName', 'getSku', 'getPrice', 'getFinalPrice',
+                'getTypeId', 'getProductUrl', 'getStatus', 'isAvailable',
+                'getCategoryIds', 'getAttributeText', 'getAttributes',
+                'getMediaGalleryImages', 'setStoreId', 'getTierPrices',
+                'getWebsiteIds', 'getTypeInstance',
+            ])
+            ->getMock();
+
+        $product->method('getId')->willReturn($id);
+        $product->method('getName')->willReturn('Configurable ' . $sku);
+        $product->method('getSku')->willReturn($sku);
+        $product->method('getPrice')->willReturn(0.0);
+        $product->method('getFinalPrice')->willReturn($finalPriceInDisplayCurrency);
+        $product->method('getTypeId')->willReturn('configurable');
+        $product->method('getProductUrl')->willReturn('https://shop.test/product/' . $sku);
+        $product->method('getDescription')->willReturn('');
+        $product->method('getStatus')->willReturn(1);
+        $product->method('isAvailable')->willReturn(true);
+        $product->method('getCategoryIds')->willReturn([]);
+        $product->method('getAttributeText')->willReturn(null);
+        $product->method('getAttributes')->willReturn([]);
+        $product->method('getMediaGalleryImages')->willReturn(null);
+        $product->method('setStoreId')->willReturnSelf();
+        $product->method('getTierPrices')->willReturn([]);
+        $product->method('getWebsiteIds')->willReturn(['1']);
+        $product->method('getTypeInstance')->willReturn($typeInstance);
 
         return $product;
     }

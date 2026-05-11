@@ -491,7 +491,18 @@ class ProductFormatter
                         $storeId
                     );
 
-                    $child->setStoreId($storeId);
+                    // Re-fetch the child per store so its prices, tier prices,
+                    // and store-scoped data (currency, website-scoped tiers)
+                    // reflect the emulated store. The $child argument was
+                    // loaded once globally via getUsedProducts() and is stale
+                    // across channels with different websites/currencies.
+                    /** @var Product $storeChild */
+                    $storeChild = $this->productRepository->getById(
+                        (int) $child->getId(),
+                        false,
+                        $storeId
+                    );
+                    $storeChild->setStoreId($storeId);
 
                     $configurableAttributes = $typeInstance->getConfigurableAttributesAsArray($storeParent);
                     $variantAttributes = [];
@@ -499,7 +510,7 @@ class ProductFormatter
                         $attrCode = $attr['attribute_code'];
                         $label = $attr['label'] ?? $attrCode;
                         try {
-                            $value = $child->getAttributeText($attrCode);
+                            $value = $storeChild->getAttributeText($attrCode);
                         } catch (\Throwable $e) {
                             continue;
                         }
@@ -525,14 +536,14 @@ class ProductFormatter
                     $attributes[$language] = $merged ?: (object) [];
                     $categories[$language] = $this->getCategories($storeParent);
 
-                    $newPrices = $this->buildPriceEntries($child, $storeId, $seenCurrencies);
+                    $newPrices = $this->buildPriceEntries($storeChild, $storeId, $seenCurrencies);
                     array_push($prices, ...$newPrices);
 
                     if ($isFirstStoreView) {
                         $brand = $this->getBrand($storeParent);
-                        $childImages = $this->getProductImages($child);
+                        $childImages = $this->getProductImages($storeChild);
                         $images = !empty($childImages) ? $childImages : $this->getProductImages($storeParent);
-                        $stockInfo = $this->getStockInfo($child);
+                        $stockInfo = $this->getStockInfo($storeChild);
                         $isFirstStoreView = false;
                     }
                 } catch (\Throwable $e) {
@@ -639,6 +650,28 @@ class ProductFormatter
     {
         $currentPrice = (float) $product->getFinalPrice();
         $regularPrice = (float) $product->getPrice();
+
+        // Configurable parents return getFinalPrice() in the store's *display*
+        // currency: Magento's Configurable\Price runs the value through
+        // PriceCurrency->convert(). Simple/grouped/virtual return base
+        // currency. When display != base (e.g. store de = USD-base + EUR-
+        // display), the raw getFinalPrice() is already EUR; if we then
+        // multiply by the per-currency rate below we double-convert. Pull the
+        // value back to base currency here so the rate logic stays uniform
+        // across product types.
+        if ($product->getTypeId() === Configurable::TYPE_CODE
+            && $currentPrice > 0
+            && $store->getCurrentCurrencyCode() !== $baseCurrencyCode
+        ) {
+            try {
+                $displayRate = (float) $store->getBaseCurrency()->getRate($store->getCurrentCurrencyCode());
+                if ($displayRate > 0) {
+                    $currentPrice = $currentPrice / $displayRate;
+                }
+            } catch (\Throwable $e) {
+                // Best-effort: fall back to raw value.
+            }
+        }
 
         // Grouped products don't have their own price — use minimum child price
         if ($product->getTypeId() === 'grouped' && $currentPrice <= 0 && $regularPrice <= 0) {
