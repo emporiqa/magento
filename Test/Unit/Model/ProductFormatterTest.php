@@ -236,6 +236,44 @@ class ProductFormatterTest extends TestCase
         $this->assertEquals(99.99, $prices[0]['regular_price']);
     }
 
+    public function testTierPricesFilterCustomerGroupAndWebsite(): void
+    {
+        // CUST_GROUP_ALL = 32000 (Magento's "all customer groups" sentinel).
+        // The default store mock in setUp() returns getWebsiteId() = '1'.
+        $publicTierGlobal       = $this->createTierPriceStub(32000, 5,  19.99, 0);   // ✅ keep
+        $publicTierThisWebsite  = $this->createTierPriceStub(32000, 10, 17.99, 1);   // ✅ keep
+        $publicTierOtherWebsite = $this->createTierPriceStub(32000, 10, 12.99, 2);   // ❌ drop (different website)
+        $wholesaleTier          = $this->createTierPriceStub(2,     5,   9.99, 0);   // ❌ drop (B2B-only)
+        $vipTierThisWebsite     = $this->createTierPriceStub(7,     5,   8.99, 1);   // ❌ drop (B2B-only)
+
+        $product = $this->createSimpleProduct(
+            42,
+            'Tiered Item',
+            'SKU-42',
+            99.99,
+            79.99,
+            ['1'],
+            [$publicTierGlobal, $publicTierThisWebsite, $publicTierOtherWebsite, $wholesaleTier, $vipTierThisWebsite],
+        );
+        $this->productRepository->method('getById')->willReturn($product);
+
+        $stockItem = $this->createMock(StockItemInterface::class);
+        $stockItem->method('getIsInStock')->willReturn(true);
+        $stockItem->method('getManageStock')->willReturn(false);
+        $this->stockRegistry->method('getStockItem')->willReturn($stockItem);
+
+        $events = $this->formatter->format($product);
+        $prices = $events[0]['data']['prices'][''];
+
+        $this->assertArrayHasKey('tier_prices', $prices[0]);
+        $tiers = $prices[0]['tier_prices'];
+
+        // Only the two public tiers (one global, one scoped to this website) survive.
+        $this->assertCount(2, $tiers);
+        $this->assertEquals(['min_quantity' => 5,  'price' => 19.99], $tiers[0]);
+        $this->assertEquals(['min_quantity' => 10, 'price' => 17.99], $tiers[1]);
+    }
+
     public function testMultiCurrencyPriceEntries(): void
     {
         $baseCurrency = $this->createMock(Currency::class);
@@ -763,7 +801,7 @@ class ProductFormatterTest extends TestCase
         $this->assertEmpty($events, 'Product not assigned to enabled store view website should return empty');
     }
 
-    private function createSimpleProduct(int $id, string $name, string $sku, float $price, float $finalPrice, array $websiteIds = ['1']): Product&MockObject
+    private function createSimpleProduct(int $id, string $name, string $sku, float $price, float $finalPrice, array $websiteIds = ['1'], array $tierPrices = []): Product&MockObject
     {
         $product = $this->getMockBuilder(Product::class)
             ->disableOriginalConstructor()
@@ -792,9 +830,31 @@ class ProductFormatterTest extends TestCase
         $product->method('getAttributes')->willReturn([]);
         $product->method('getMediaGalleryImages')->willReturn(null);
         $product->method('setStoreId')->willReturnSelf();
-        $product->method('getTierPrices')->willReturn([]);
+        $product->method('getTierPrices')->willReturn($tierPrices);
         $product->method('getWebsiteIds')->willReturn($websiteIds);
 
         return $product;
+    }
+
+    /**
+     * Build a tier-price stub with the given customer group + website + qty + value.
+     * Mirrors the shape of `\Magento\Catalog\Api\Data\ProductTierPriceInterface`.
+     *
+     * @param int $customerGroupId 32000 (CUST_GROUP_ALL) = public tier,
+     *                              anything else = group-bound (B2B) tier
+     * @param int $websiteId        0 = "All Websites" (global). Anything else =
+     *                              scoped to that specific website.
+     */
+    private function createTierPriceStub(int $customerGroupId, float $qty, float $value, int $websiteId = 0): MockObject
+    {
+        $tier = $this->getMockBuilder(\stdClass::class)
+            ->addMethods(['getCustomerGroupId', 'getQty', 'getValue', 'getWebsiteId'])
+            ->getMock();
+        $tier->method('getCustomerGroupId')->willReturn($customerGroupId);
+        $tier->method('getQty')->willReturn($qty);
+        $tier->method('getValue')->willReturn($value);
+        $tier->method('getWebsiteId')->willReturn($websiteId);
+
+        return $tier;
     }
 }

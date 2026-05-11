@@ -12,6 +12,7 @@ use Magento\Catalog\Model\ResourceModel\Category\CollectionFactory as CategoryCo
 use Magento\CatalogInventory\Api\StockRegistryInterface;
 use Magento\Catalog\Model\Product\Type\AbstractType;
 use Magento\ConfigurableProduct\Model\Product\Type\Configurable;
+use Magento\Customer\Model\Group as CustomerGroup;
 use Magento\Store\Model\App\Emulation;
 use Magento\Store\Model\StoreManagerInterface;
 use Psr\Log\LoggerInterface;
@@ -720,11 +721,31 @@ class ProductFormatter
             // Tax calculation unavailable, skip tax fields
         }
 
-        // Tier prices — also converted
+        // Tier prices — also converted.
+        // Two filters apply: (1) customer group, (2) website scope.
+        //
+        // (1) Customer group: only tiers configured for ALL customer groups (the
+        //     public/guest tier) are exposed. Tiers bound to a specific customer
+        //     group are Adobe Commerce B2B pricing and must NOT leak to the chat
+        //     assistant (which talks to public shoppers).
+        //
+        // (2) Website scope: tier prices on Magento can be scoped per website
+        //     (when `catalog/price/scope = Website`). $product->getTierPrices()
+        //     returns the raw EAV rows including tiers for other websites — we
+        //     must exclude those so the chat for Website A never sees a tier
+        //     configured for Website B. website_id=0 means "All Websites".
         $tierPrices = $product->getTierPrices();
         if (!empty($tierPrices)) {
+            $currentWebsiteId = (int) $store->getWebsiteId();
             $tiers = [];
             foreach ($tierPrices as $tier) {
+                if ((int) $tier->getCustomerGroupId() !== CustomerGroup::CUST_GROUP_ALL) {
+                    continue;
+                }
+                $tierWebsiteId = $this->getTierWebsiteId($tier);
+                if ($tierWebsiteId !== 0 && $tierWebsiteId !== $currentWebsiteId) {
+                    continue;
+                }
                 $qty = (int) $tier->getQty();
                 $price = (float) $tier->getValue();
                 if ($qty > 0 && $price > 0) {
@@ -737,6 +758,36 @@ class ProductFormatter
         }
 
         return $entry;
+    }
+
+    /**
+     * Extract the website_id a tier price is scoped to.
+     *
+     * Magento exposes this either via a direct getter (legacy) or via
+     * extension attributes (newer SOAP-style data interfaces). 0 means
+     * "All Websites" (global tier — applies everywhere).
+     *
+     * @param object $tier ProductTierPriceInterface or similar
+     */
+    private function getTierWebsiteId(object $tier): int
+    {
+        if (method_exists($tier, 'getWebsiteId')) {
+            $direct = $tier->getWebsiteId();
+            if ($direct !== null) {
+                return (int) $direct;
+            }
+        }
+        if (method_exists($tier, 'getExtensionAttributes')) {
+            $ext = $tier->getExtensionAttributes();
+            if ($ext !== null && method_exists($ext, 'getWebsiteId')) {
+                $fromExt = $ext->getWebsiteId();
+                if ($fromExt !== null) {
+                    return (int) $fromExt;
+                }
+            }
+        }
+        // Default to "All Websites" when no scope info is available.
+        return 0;
     }
 
     private function getStockInfo(Product $product): array

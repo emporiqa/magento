@@ -207,6 +207,17 @@ Magento CMS pages don't have per-store-view attributes. Translations are handled
 - **Shared** `{channel: value}`: brands, prices, availability_statuses, stock_quantities, images
 - **Flat**: identification_number, sku, channels, is_parent, parent_sku
 
+### B2B Pricing & Public-Catalog Scope
+
+The chat assistant talks to public shoppers (the guest customer group). Sync therefore exposes **only public catalog data**:
+
+- **Base prices** (`current_price`, `regular_price`) are the storefront/guest prices for the emulated store view — Adobe Commerce B2B customer-specific pricing stays behind login.
+- **Tier prices** are filtered on two dimensions before they leave Magento:
+  1. **Customer group** — only tiers configured for **all customer groups** (Magento's `CUST_GROUP_ALL = 32000`, the public tier) are included. Wholesale, VIP, or any other group-bound tier is dropped.
+  2. **Website scope** — only tiers scoped to the emulated store's website (or marked "All Websites" / `website_id = 0`) are included. Tiers configured for another website in a multi-website install are dropped.
+
+Shared Catalogs are not currently auto-detected — if you use Adobe Commerce B2B Shared Catalogs to gate product visibility per customer group, the sync collection still uses the default catalog. Products that should be hidden from the public catalog must be set to **Not Visible Individually** (or unassigned from the public website) so they're skipped by the visibility filter (`'visibility' => ['neq' => Visibility::VISIBILITY_NOT_VISIBLE]`).
+
 ## Cart Operations API
 
 The module provides REST endpoints for in-chat cart operations. The chat widget's `EmporiqaCartHandler` calls these automatically.
