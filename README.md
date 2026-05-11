@@ -1,13 +1,18 @@
 # Emporiqa Chat Assistant for Magento 2
 
-[Emporiqa](https://emporiqa.com?utm_source=github&utm_medium=readme&utm_campaign=magento_module) chat assistant module for Magento 2 (Open Source and Adobe Commerce). Syncs your product catalog and CMS pages to the Emporiqa platform, embeds the chat widget on your storefront, and provides endpoints for in-chat cart operations and order tracking.
+The [Emporiqa](https://emporiqa.com?utm_source=github&utm_medium=readme&utm_campaign=magento_module) AI chatbot for Magento 2 (Open Source and Adobe Commerce), an online salesperson that closes sales in your Magento store. The module syncs your product catalog and CMS pages to Emporiqa, embeds the chat widget on your storefront, and exposes endpoints for in-chat cart operations and order tracking.
 
-Customers can discover products, ask questions, add items to their cart, and check order status — all within a natural chat conversation in 65+ languages.
+The chatbot acts like an online salesperson. Shoppers describe what they need (or upload a photo of something they like), it finds matching products from your catalog, handles objections, answers questions from your CMS pages, compares items, and walks them to cart and checkout in 65+ languages.
 
-> **[Full Documentation](https://emporiqa.com/docs/magento/)** · **[Live Demo](https://demo.emporiqa.com)** · **[Emporiqa Platform](https://emporiqa.com)**
+[![Emporiqa chat widget recommending wireless headphones from the store's catalog, with a product card showing price, stock, and an add-to-cart button](docs/images/product-search.jpg)](https://demo.emporiqa.com)
+
+> **[Integration overview](https://emporiqa.com/integrations/magento/)** · **[Full Documentation](https://emporiqa.com/docs/magento/)** · **[Live Demo](https://demo.emporiqa.com)** · **[Pricing](https://emporiqa.com/pricing/)**
 
 ## Features
 
+- **Closes Sales**: Handles objections like "too expensive" by suggesting alternatives from your catalog, instead of giving up
+- **Visual Search**: Shoppers upload a photo in the widget; the chatbot matches it against your synced Magento catalog (no extra config required)
+- **Brand-Safe Answers**: Every reply comes from your synced products and CMS pages, never from training data. Low-confidence questions hand off to your team
 - **Chat Widget**: Embeds the Emporiqa chat widget on all enabled store views
 - **Product Sync**: Real-time webhook sync of catalog products (simple, configurable, and variations)
 - **Page Sync**: Synchronization of CMS pages with per-store-view content
@@ -25,7 +30,7 @@ Customers can discover products, ask questions, add items to their cart, and che
 
 - Magento 2.4.4+ (Open Source or Adobe Commerce)
 - PHP 8.1+
-- An [Emporiqa account](https://emporiqa.com/platform/create-store/) (free sandbox available — 100 products, 20 pages, no credit card required)
+- An [Emporiqa account](https://emporiqa.com/platform/create-store/) (no card required at signup; $25 of signup credit, around 100 free conversations)
 
 ## Installation
 
@@ -351,6 +356,13 @@ All webhook events use the consolidated format: one event per entity with transl
 3. Run `bin/magento emporiqa:sync:products` to force a full sync
 4. Check CLI output for webhook errors
 
+### Visual Search Not Returning Matches
+
+1. Confirm the uploaded image is JPEG, PNG, WebP, or GIF — other formats are rejected at upload
+2. Max upload size is 5 MB; larger files are rejected
+3. Check the browser console for upload errors (CORS, network)
+4. If matches are weak, verify your products actually sync with images — the chatbot describes the photo and searches by that description, so catalog image coverage and descriptive product names matter
+
 ### Widget Not Appearing
 
 1. Confirm the module is enabled and Store ID is configured
@@ -379,8 +391,13 @@ rm -rf generated/code/*
 bin/magento cache:flush
 ```
 
+## Pricing
+
+The module is free. Emporiqa is pay-as-you-go: $0.25 per conversation, no monthly base fee. New accounts get $25 of signup credit (around 100 free conversations) auto-applied at signup, with no card required. Monthly spend is capped at $59 by default; the cap is adjustable in the dashboard. Credit doesn't expire while the store is active. Full plan details at [emporiqa.com/pricing/](https://emporiqa.com/pricing/).
+
 ## Support
 
+- **Integration overview**: [https://emporiqa.com/integrations/magento/](https://emporiqa.com/integrations/magento/)
 - **Documentation**: [https://emporiqa.com/docs/magento/](https://emporiqa.com/docs/magento/)
 - **Email**: support@emporiqa.com
 
