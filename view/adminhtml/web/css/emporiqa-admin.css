@@ -151,6 +151,16 @@
     font-weight: 600;
 }
 
+.emporiqa-warning-banner code {
+    background: rgba(107, 68, 0, 0.08);
+    padding: 1px 6px;
+    border-radius: 3px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    color: #6b4400;
+    white-space: nowrap;
+}
+
 /* Sync overview */
 .emporiqa-sync-overview {
     display: flex;
@@ -276,4 +286,414 @@
 .emporiqa-warn-label {
     color: #b35c00;
     font-weight: 600;
+}
+
+/* ---------------------------------------------------------------------------
+ * One-click Connect (system config + sync dashboard)
+ * ------------------------------------------------------------------------- */
+
+/* Connect card on system config page */
+.emporiqa-connect-card {
+    background: #fff;
+    border: 1px solid #d6d6d6;
+    border-radius: 6px;
+    padding: 20px 24px;
+    margin: 0 0 16px;
+}
+
+.emporiqa-connect-state strong {
+    display: block;
+    font-size: 15px;
+    color: #1a1a1a;
+    margin-bottom: 6px;
+}
+
+.emporiqa-connect-state--connected strong {
+    color: #185b00;
+}
+
+.emporiqa-connect-storeid {
+    color: #555;
+    font-size: 13px;
+    margin-bottom: 8px;
+    display: inline-block;
+}
+
+.emporiqa-connect-storeid code {
+    background: #f4f4f4;
+    border: 1px solid #e3e3e3;
+    border-radius: 3px;
+    padding: 1px 6px;
+    font-family: monospace;
+    font-size: 12px;
+}
+
+.emporiqa-connect-hint {
+    color: #555;
+    font-size: 13px;
+    line-height: 1.5;
+    margin: 6px 0 12px;
+    max-width: 560px;
+}
+
+.emporiqa-connect-btn {
+    display: inline-block;
+    margin-top: 4px;
+}
+
+.emporiqa-connect-error {
+    margin-top: 10px;
+    color: #b34800;
+    font-size: 12px;
+    background: #fff6ea;
+    border: 1px solid #f0c994;
+    border-radius: 3px;
+    padding: 6px 10px;
+}
+
+/* Welcome card on sync dashboard after a successful connect */
+.emporiqa-welcome-card {
+    background: linear-gradient(135deg, #f6fbf2 0%, #ffffff 100%);
+    border: 1px solid #c7e6b3;
+    border-radius: 6px;
+    padding: 24px;
+    margin-bottom: 24px;
+}
+
+.emporiqa-welcome-card h2 {
+    margin: 0 0 8px;
+    font-size: 18px;
+    color: #185b00;
+    font-weight: 600;
+}
+
+.emporiqa-welcome-card p {
+    color: #444;
+    font-size: 14px;
+    line-height: 1.55;
+    margin: 0 0 16px;
+    max-width: 640px;
+}
+
+.emporiqa-welcome-card .action-primary {
+    font-size: 14px;
+}
+
+/* Pre-flight checklist inside the Connect card */
+.emporiqa-connect-preflight {
+    background: #fafafa;
+    border: 1px solid #e7e7e7;
+    border-radius: 4px;
+    padding: 10px 14px 12px;
+    margin: 12px 0 16px;
+    max-width: 640px;
+}
+
+.emporiqa-connect-preflight-title {
+    margin: 0 0 6px;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #666;
+    font-weight: 600;
+}
+
+.emporiqa-connect-preflight ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.emporiqa-connect-preflight li {
+    padding: 6px 0;
+    font-size: 13px;
+    border-top: 1px solid #ececec;
+}
+
+.emporiqa-connect-preflight li:first-child {
+    border-top: 0;
+    padding-top: 0;
+}
+
+.emporiqa-connect-preflight-label {
+    color: #555;
+    font-weight: 600;
+    margin-right: 4px;
+}
+
+.emporiqa-connect-preflight-value {
+    color: #1a1a1a;
+}
+
+.emporiqa-connect-preflight-ok::before {
+    content: "\2713  ";
+    color: #185b00;
+    font-weight: 700;
+}
+
+.emporiqa-connect-preflight-warn::before {
+    content: "\26A0  ";
+    color: #b34800;
+}
+
+.emporiqa-connect-preflight-info::before {
+    content: "\2022  ";
+    color: #888;
+    font-weight: 700;
+}
+
+.emporiqa-connect-preflight-hint {
+    display: block;
+    margin-top: 2px;
+    color: #777;
+    font-size: 12px;
+    line-height: 1.45;
+}
+
+/* ============================================================
+ * Welcome / onboarding page (emporiqa/welcome/index)
+ * ============================================================ */
+.emporiqa-welcome {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 24px 16px 48px;
+}
+
+.emporiqa-welcome-hero {
+    background: #fff;
+    border: 1px solid #d6d6d6;
+    border-radius: 6px;
+    padding: 40px 36px;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+
+.emporiqa-welcome-hero h1 {
+    margin: 0 0 8px;
+    font-size: 24px;
+    font-weight: 700;
+    color: #1a1a1a;
+    line-height: 1.2;
+}
+
+.emporiqa-welcome-sub {
+    margin: 0 0 28px;
+    color: #555;
+    font-size: 14px;
+    line-height: 1.55;
+}
+
+.emporiqa-welcome-steps {
+    list-style: none;
+    margin: 0 0 28px;
+    padding: 0;
+    counter-reset: emp-step;
+}
+
+.emporiqa-welcome-steps li {
+    display: flex;
+    align-items: flex-start;
+    gap: 14px;
+    padding: 12px 0;
+    border-top: 1px solid #ececec;
+}
+
+.emporiqa-welcome-steps li:first-child {
+    border-top: 0;
+    padding-top: 4px;
+}
+
+.emporiqa-step-num {
+    flex: 0 0 28px;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: #eb5202;
+    color: #fff;
+    font-weight: 700;
+    font-size: 13px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.emporiqa-welcome-steps li > div {
+    display: flex;
+    flex-direction: column;
+}
+
+.emporiqa-welcome-steps li strong {
+    font-size: 14px;
+    color: #1a1a1a;
+    line-height: 1.3;
+    margin-bottom: 2px;
+}
+
+.emporiqa-welcome-steps li span:not(.emporiqa-step-num) {
+    font-size: 13px;
+    color: #555;
+    line-height: 1.45;
+}
+
+.emporiqa-welcome-cta {
+    display: inline-block;
+    padding: 12px 28px !important;
+    font-size: 15px !important;
+    font-weight: 600 !important;
+}
+
+.emporiqa-welcome-error {
+    margin: 16px 0 0;
+    padding: 10px 14px;
+    background: #fdecea;
+    border-left: 4px solid #e02b27;
+    color: #6b1410;
+    font-size: 13px;
+    border-radius: 0 4px 4px 0;
+}
+
+.emporiqa-welcome-manual {
+    margin: 24px 0 0;
+    padding-top: 18px;
+    border-top: 1px solid #ececec;
+    font-size: 13px;
+    color: #777;
+}
+
+.emporiqa-welcome-manual a {
+    color: #1979c3;
+    text-decoration: underline;
+}
+
+/* ============================================================
+ * Configuration page Connect block — 3-step variant
+ * ============================================================ */
+.emporiqa-connect-headline {
+    display: block;
+    font-size: 15px;
+    color: #1a1a1a;
+    margin-bottom: 12px;
+}
+
+.emporiqa-connect-steps {
+    list-style: none;
+    margin: 0 0 16px;
+    padding: 0;
+}
+
+.emporiqa-connect-steps li {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 0;
+    font-size: 13px;
+    color: #444;
+    line-height: 1.45;
+}
+
+.emporiqa-connect-steps .emporiqa-step-num {
+    flex: 0 0 22px;
+    width: 22px;
+    height: 22px;
+    font-size: 11px;
+}
+
+/* ============================================================
+ * Welcome setup form (store views + brand attribute pre-flight)
+ * ============================================================ */
+.emporiqa-welcome-form {
+    margin: 0 0 24px;
+}
+
+.emporiqa-welcome-field {
+    border: 0;
+    margin: 0 0 20px;
+    padding: 0;
+}
+
+.emporiqa-welcome-field label {
+    display: block;
+    margin: 0 0 8px;
+}
+
+.emporiqa-welcome-field label strong {
+    display: block;
+    font-size: 14px;
+    color: #1a1a1a;
+    margin-bottom: 4px;
+}
+
+.emporiqa-welcome-hint {
+    display: block;
+    font-size: 12px;
+    color: #777;
+    line-height: 1.45;
+    font-weight: 400;
+}
+
+.emporiqa-welcome-select {
+    width: 100%;
+    padding: 8px 10px;
+    font-size: 13px;
+    border: 1px solid #ccc;
+    border-radius: 3px;
+    background: #fff;
+    color: #1a1a1a;
+}
+
+.emporiqa-welcome-select--multi {
+    padding: 4px;
+    line-height: 1.5;
+}
+
+.emporiqa-welcome-select--multi option {
+    padding: 4px 8px;
+}
+
+.emporiqa-welcome-next {
+    margin: 20px 0 0;
+    padding: 16px 0 0;
+    border-top: 1px solid #ececec;
+}
+
+.emporiqa-welcome-next-title {
+    margin: 0 0 10px;
+    font-size: 13px;
+    color: #555;
+    font-weight: 600;
+}
+
+.emporiqa-welcome-steps--compact li {
+    padding: 6px 0;
+    align-items: center;
+    border-top: 0;
+}
+
+.emporiqa-welcome-steps--compact .emporiqa-step-num {
+    width: 22px;
+    height: 22px;
+    font-size: 11px;
+    flex: 0 0 22px;
+}
+
+.emporiqa-welcome-steps--compact li span:not(.emporiqa-step-num) {
+    font-size: 13px;
+    color: #555;
+}
+
+button.emporiqa-welcome-cta {
+    margin-top: 12px;
+}
+
+/* Test Connection result — minimal, PS-style */
+.emporiqa-test-warnings {
+    margin: 8px 0 0;
+    padding: 0 0 0 18px;
+    color: #b34800;
+    font-size: 12px;
+    list-style: disc;
+}
+
+.emporiqa-test-warnings li {
+    line-height: 1.45;
+    padding: 2px 0;
 }

@@ -33,20 +33,35 @@ class ConfigTest extends TestCase
         );
     }
 
-    public function testIsEnabled(): void
+    public function testIsEnabledWhenBothStoreIdAndSecretSet(): void
     {
-        $this->scopeConfig->method('isSetFlag')
-            ->with('emporiqa/general/enabled')
-            ->willReturn(true);
+        $this->scopeConfig->method('getValue')
+            ->willReturnMap([
+                ['emporiqa/general/store_id', 'default', null, 'store-123'],
+                ['emporiqa/general/webhook_secret', 'default', null, 'secret-xyz'],
+            ]);
 
         $this->assertTrue($this->config->isEnabled());
     }
 
-    public function testIsDisabled(): void
+    public function testIsDisabledWhenStoreIdMissing(): void
     {
-        $this->scopeConfig->method('isSetFlag')
-            ->with('emporiqa/general/enabled')
-            ->willReturn(false);
+        $this->scopeConfig->method('getValue')
+            ->willReturnMap([
+                ['emporiqa/general/store_id', 'default', null, ''],
+                ['emporiqa/general/webhook_secret', 'default', null, 'secret-xyz'],
+            ]);
+
+        $this->assertFalse($this->config->isEnabled());
+    }
+
+    public function testIsDisabledWhenSecretMissing(): void
+    {
+        $this->scopeConfig->method('getValue')
+            ->willReturnMap([
+                ['emporiqa/general/store_id', 'default', null, 'store-123'],
+                ['emporiqa/general/webhook_secret', 'default', null, ''],
+            ]);
 
         $this->assertFalse($this->config->isEnabled());
     }

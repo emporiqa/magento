@@ -8,6 +8,7 @@ use Emporiqa\ChatAssistant\Model\Config;
 use Emporiqa\ChatAssistant\Model\Queue\WebhookPublisher;
 use Magento\Framework\Event\Observer;
 use Magento\Framework\Event\ObserverInterface;
+use Magento\Framework\Stdlib\CookieManagerInterface;
 use Magento\Sales\Model\Order;
 use Magento\Sales\Model\ResourceModel\Order as OrderResource;
 use Psr\Log\LoggerInterface;
@@ -17,12 +18,17 @@ class OrderCompleteObserver implements ObserverInterface
     private const TRACKED_STATES = [
         Order::STATE_PROCESSING,
         Order::STATE_COMPLETE,
+        Order::STATE_NEW,
     ];
+
+    private const COOKIE_NAME = 'emporiqa_sid';
+    private const MAX_SESSION_ID_LENGTH = 256;
 
     public function __construct(
         private Config $config,
         private WebhookPublisher $webhookPublisher,
         private OrderResource $orderResource,
+        private CookieManagerInterface $cookieManager,
         private LoggerInterface $logger,
     ) {}
 
@@ -42,7 +48,11 @@ class OrderCompleteObserver implements ObserverInterface
             return;
         }
 
-        // Duplicate prevention: check if already tracked
+        // Duplicate prevention. `CheckoutSessionObserver` already fired
+        // on `checkout_submit_all_after` for standard frontend orders
+        // and set this flag. We see it ONLY on the rarer paths:
+        // REST `/V1/orders`, GraphQL `placeOrder`, admin "Create Order",
+        // and multishipping — where the cookie was never captured.
         if ($order->getData('emporiqa_order_tracked')) {
             return;
         }
@@ -53,18 +63,43 @@ class OrderCompleteObserver implements ObserverInterface
                 $items[] = [
                     'product_id' => (string) $item->getProductId(),
                     'quantity' => (int) $item->getQtyOrdered(),
-                    'price' => (float) $item->getPrice(),
+                    // Stringify monetary fields with 4-decimal precision
+                    // to preserve Magento's `decimal(12,4)` storage —
+                    // casting via float introduces IEEE-754 drift on
+                    // 3-decimal currencies (BHD, KWD).
+                    'price' => number_format((float) $item->getPrice(), 4, '.', ''),
                 ];
             }
 
+            // Best-effort cookie fallback. The order attribute is the
+            // canonical source (set by `CheckoutSessionObserver` at
+            // `checkout_submit_all_after`). If that observer didn't
+            // run for this order — typical for REST/GraphQL/admin —
+            // try reading the cookie directly. On a server-to-server
+            // REST call there's no client cookie at all, so the read
+            // returns empty and the webhook ships with
+            // `emporiqa_session_id=''` (Emporiqa server still records
+            // the order, just without chat attribution).
             $sessionId = (string) ($order->getData('emporiqa_session_id') ?? '');
+            if ($sessionId === '') {
+                $sessionId = $this->readSessionFromCookie();
+                if ($sessionId !== '') {
+                    $order->setData('emporiqa_session_id', $sessionId);
+                    $this->orderResource->saveAttribute($order, 'emporiqa_session_id');
+                }
+            }
 
             $events = [
                 [
                     'type' => 'order.completed',
                     'data' => [
                         'order_id' => $order->getIncrementId(),
-                        'total' => (float) $order->getGrandTotal(),
+                        'total' => number_format(
+                            (float) $order->getGrandTotal(),
+                            4,
+                            '.',
+                            ''
+                        ),
                         'currency' => $order->getOrderCurrencyCode(),
                         'emporiqa_session_id' => $sessionId,
                         'items' => $items,
@@ -83,5 +118,23 @@ class OrderCompleteObserver implements ObserverInterface
                 'error' => $e->getMessage(),
             ]);
         }
+    }
+
+    private function readSessionFromCookie(): string
+    {
+        try {
+            $raw = (string) $this->cookieManager->getCookie(self::COOKIE_NAME, '');
+        } catch (\Throwable) {
+            // CookieManager throws when invoked outside a request
+            // context (CLI / async consumer). Treat as "no cookie".
+            return '';
+        }
+
+        if ($raw === '') {
+            return '';
+        }
+
+        $raw = mb_substr($raw, 0, self::MAX_SESSION_ID_LENGTH);
+        return preg_match('/^[a-zA-Z0-9_\-\.]+$/', $raw) === 1 ? $raw : '';
     }
 }

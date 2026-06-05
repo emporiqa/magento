@@ -13,6 +13,7 @@
                 </resource>
                 <resource id="Emporiqa_ChatAssistant::emporiqa" title="Emporiqa" sortOrder="100">
                     <resource id="Emporiqa_ChatAssistant::sync" title="Sync Management" sortOrder="10"/>
+                    <resource id="Emporiqa_ChatAssistant::connect" title="One-Click Connect" sortOrder="20"/>
                 </resource>
             </resource>
         </resources>

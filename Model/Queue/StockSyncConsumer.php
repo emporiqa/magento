@@ -11,8 +11,9 @@ use Psr\Log\LoggerInterface;
  * Queue consumer for deferred stock sync.
  *
  * Receives product IDs from StockSyncPublisher, then delegates to
- * StockSyncService::syncByProductIds() which does the expensive
- * product loading, formatting, and webhook publishing.
+ * StockSyncService::syncAvailabilityByProductIds() which loads each product
+ * and emits a lightweight `product.availability` event (availability + qty
+ * only, not the full product).
  */
 class StockSyncConsumer
 {
@@ -36,6 +37,6 @@ class StockSyncConsumer
             return;
         }
 
-        $this->stockSyncService->syncByProductIds($productIds);
+        $this->stockSyncService->syncAvailabilityByProductIds($productIds);
     }
 }

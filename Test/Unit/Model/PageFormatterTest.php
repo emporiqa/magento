@@ -68,7 +68,9 @@ class PageFormatterTest extends TestCase
         $this->assertEquals('page-15', $event['data']['identification_number']);
         $this->assertEquals([''], $event['data']['channels']);
         $this->assertEquals(['en-us' => 'About Us'], $event['data']['titles']['']);
-        $this->assertEquals(['en-us' => 'We are a great company.'], $event['data']['contents']['']);
+        // Content HTML is forwarded as-is — the formatter only strips noise
+        // (script/style/noscript/comments), not structural markup.
+        $this->assertEquals(['en-us' => '<p>We are a great company.</p>'], $event['data']['contents']['']);
         $this->assertEquals(['en-us' => 'https://shop.test/about-us'], $event['data']['links']['']);
     }
 
@@ -84,14 +86,22 @@ class PageFormatterTest extends TestCase
         $this->assertEquals('page-20', $events[0]['data']['identification_number']);
     }
 
-    public function testFormatStripsHtml(): void
+    public function testFormatStripsNoiseButKeepsMarkup(): void
     {
-        $page = $this->createPageMock(1, 'Test', 'test', '<h1>Hello</h1><p>World <strong>Bold</strong></p>', [0]);
+        // Only script/style/noscript/comments are removed; structural HTML is
+        // forwarded as-is (matches ProductFormatter::stripHtmlForText).
+        $raw = "<style>.x{color:red}</style><h1>Hello</h1>"
+            . "<!-- note --><script>alert(1)</script>"
+            . "<p>World <strong>Bold</strong></p>";
+        $page = $this->createPageMock(1, 'Test', 'test', $raw, [0]);
         $this->pageRepository->method('getById')->with(1)->willReturn($page);
 
         $events = $this->formatter->format($page);
 
-        $this->assertEquals('HelloWorld Bold', $events[0]['data']['contents']['']['en-us']);
+        $this->assertEquals(
+            '<h1>Hello</h1><p>World <strong>Bold</strong></p>',
+            $events[0]['data']['contents']['']['en-us']
+        );
     }
 
     public function testFormatPageRespectStoreAssignment(): void

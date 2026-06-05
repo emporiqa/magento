@@ -30,7 +30,7 @@ class StockSyncConsumerTest extends TestCase
     public function testProcessesDeferredProductIds(): void
     {
         $this->stockSyncService->expects($this->once())
-            ->method('syncByProductIds')
+            ->method('syncAvailabilityByProductIds')
             ->with([5, 10, 15]);
 
         $this->consumer->process(json_encode([5, 10, 15]));
@@ -39,21 +39,21 @@ class StockSyncConsumerTest extends TestCase
     public function testSkipsInvalidJson(): void
     {
         $this->logger->expects($this->once())->method('error');
-        $this->stockSyncService->expects($this->never())->method('syncByProductIds');
+        $this->stockSyncService->expects($this->never())->method('syncAvailabilityByProductIds');
 
         $this->consumer->process('not-json');
     }
 
     public function testSkipsEmptyArray(): void
     {
-        $this->stockSyncService->expects($this->never())->method('syncByProductIds');
+        $this->stockSyncService->expects($this->never())->method('syncAvailabilityByProductIds');
 
         $this->consumer->process('[]');
     }
 
     public function testSkipsNonArray(): void
     {
-        $this->stockSyncService->expects($this->never())->method('syncByProductIds');
+        $this->stockSyncService->expects($this->never())->method('syncAvailabilityByProductIds');
 
         $this->consumer->process('"just a string"');
     }

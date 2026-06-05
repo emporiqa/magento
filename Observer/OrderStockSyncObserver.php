@@ -90,14 +90,21 @@ class OrderStockSyncObserver implements ObserverInterface
     {
         $ids = [];
         foreach ($order->getAllVisibleItems() as $item) {
-            $ids[] = (int) $item->getProductId();
-            // For configurable items, also include the simple child
             $children = $item->getChildrenItems();
             if (!empty($children)) {
+                // Configurable/bundle: only the ordered simple child variation
+                // actually changed stock. Syncing the configurable PARENT here
+                // would fan out to a parent availability event plus EVERY
+                // sibling variation (via formatAvailabilityConfigurable), when
+                // only the bought variant moved. Emporiqa derives a parent's
+                // aggregate availability from its variations at read time, so
+                // emitting just the changed variation is correct and minimal.
                 foreach ($children as $child) {
                     $ids[] = (int) $child->getProductId();
                 }
+                continue;
             }
+            $ids[] = (int) $item->getProductId();
         }
         return $ids;
     }

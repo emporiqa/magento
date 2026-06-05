@@ -9,9 +9,10 @@ use Emporiqa\ChatAssistant\Model\StockSyncService;
 /**
  * After-plugin for MSI SourceItemsSaveInterface.
  *
- * Triggers product sync when MSI source item quantities change — covers
- * admin Source management, REST API, CSV import, and shipment source
- * deductions.
+ * Emits a lightweight `product.availability` event when MSI source item
+ * quantities change — covers admin Source management, REST API, CSV import,
+ * and shipment source deductions. Only availability + qty is sent, not the
+ * full product.
  *
  * Magento_InventoryApi is an optional dependency (declared in composer.json
  * "suggest"). The plugin is only active when the interface exists — stores
@@ -38,6 +39,6 @@ class SourceItemsSavePlugin
             }
         }
 
-        $this->stockSyncService->syncBySkus($skus);
+        $this->stockSyncService->syncAvailabilityBySkus($skus);
     }
 }

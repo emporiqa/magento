@@ -33,7 +33,79 @@ class StockSyncService
         private StockSyncPublisher $stockSyncPublisher,
         private Configurable $configurableType,
         private LoggerInterface $logger,
+        private ProductSyncRegistry $syncRegistry,
     ) {}
+
+    /**
+     * Immediately emit lightweight `product.availability` events for one or
+     * more products (and their configurable parents) after a stock-only
+     * change. Does NOT rebuild the full product — only availability + qty.
+     *
+     * Mutual exclusivity: any product already queued for a full
+     * product.updated this request (tracked in ProductSyncRegistry) is
+     * skipped here, since the full event already carries current stock.
+     *
+     * @param int[] $productIds
+     */
+    public function syncAvailabilityByProductIds(array $productIds): void
+    {
+        if (!$this->config->isEnabled() || !$this->config->isSyncProductsEnabled()) {
+            return;
+        }
+
+        $productIds = array_unique(array_map('intval', $productIds));
+        if (empty($productIds)) {
+            return;
+        }
+
+        $events = [];
+        $synced = [];
+
+        foreach ($productIds as $productId) {
+            $this->collectAvailabilityForProduct($productId, $events, $synced);
+        }
+
+        if (!empty($events)) {
+            $this->webhookPublisher->publish($events);
+        }
+    }
+
+    /**
+     * Resolve product SKUs to IDs and emit lightweight availability events.
+     *
+     * @param string[] $skus
+     */
+    public function syncAvailabilityBySkus(array $skus): void
+    {
+        if (!$this->config->isEnabled() || !$this->config->isSyncProductsEnabled()) {
+            return;
+        }
+
+        $skus = array_unique(array_filter($skus));
+        if (empty($skus)) {
+            return;
+        }
+
+        $events = [];
+        $synced = [];
+
+        foreach ($skus as $sku) {
+            try {
+                /** @var Product $product */
+                $product = $this->productRepository->get($sku);
+                $this->collectAvailabilityForProduct((int) $product->getId(), $events, $synced);
+            } catch (\Throwable $e) {
+                $this->logger->error('Emporiqa: Failed to resolve SKU for availability sync', [
+                    'sku' => $sku,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        if (!empty($events)) {
+            $this->webhookPublisher->publish($events);
+        }
+    }
 
     /**
      * Immediately re-sync one or more products (and their configurable
@@ -174,6 +246,50 @@ class StockSyncService
             }
         } catch (\Throwable $e) {
             $this->logger->error('Emporiqa: Failed to sync product after stock change', [
+                'product_id' => $productId,
+                'error' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
+     * Collect lightweight `product.availability` events for a product and its
+     * configurable parent(s). Honours both the local de-dup set and the
+     * per-request ProductSyncRegistry (skips anything already queued for a
+     * full product event this run).
+     *
+     * @param array<int, array> &$events Collector for webhook events
+     * @param array<int, true> &$synced Set of already-processed product IDs
+     */
+    private function collectAvailabilityForProduct(int $productId, array &$events, array &$synced): void
+    {
+        if (isset($synced[$productId]) || $this->syncRegistry->isFullySynced($productId)) {
+            return;
+        }
+
+        try {
+            /** @var Product $product */
+            $product = $this->productRepository->getById($productId);
+
+            if ((int) $product->getStatus() === Status::STATUS_DISABLED) {
+                return;
+            }
+
+            $formatted = $this->productFormatter->formatAvailability($product);
+            if (!empty($formatted)) {
+                array_push($events, ...$formatted);
+            }
+            $synced[$productId] = true;
+
+            // No configurable-parent re-emit here: Emporiqa derives a parent's
+            // aggregate availability/stock on-demand from its child variations
+            // at read time, so refreshing the parent's stored aggregate on a
+            // stock tick updates a field nothing reads. The child's own
+            // availability event above is sufficient. (Full content changes
+            // still re-emit the parent via collectEventsForProduct, which
+            // refreshes parent fields that ARE read, e.g. the price range.)
+        } catch (\Throwable $e) {
+            $this->logger->error('Emporiqa: Failed to sync product availability after stock change', [
                 'product_id' => $productId,
                 'error' => $e->getMessage(),
             ]);

@@ -8,10 +8,12 @@ use Magento\Catalog\Api\ProductRepositoryInterface;
 use Magento\Catalog\Helper\Data as TaxHelper;
 use Magento\Catalog\Model\Product;
 use Magento\Catalog\Model\Product\Attribute\Source\Status;
+use Magento\Catalog\Model\Product\Visibility;
 use Magento\Catalog\Model\ResourceModel\Category\CollectionFactory as CategoryCollectionFactory;
 use Magento\CatalogInventory\Api\StockRegistryInterface;
 use Magento\Catalog\Model\Product\Type\AbstractType;
 use Magento\ConfigurableProduct\Model\Product\Type\Configurable;
+use Emporiqa\ChatAssistant\Model\Inventory\SalableQtyProxy;
 use Magento\Customer\Model\Group as CustomerGroup;
 use Magento\Store\Model\App\Emulation;
 use Magento\Store\Model\StoreManagerInterface;
@@ -37,12 +39,18 @@ class ProductFormatter
         private LoggerInterface $logger,
         private ProductRepositoryInterface $productRepository,
         private TaxHelper $taxHelper,
-        // MSI is optional — nullable mixed so Magento DI can inject or skip gracefully
-        mixed $salableQty = null,
+        private Configurable $configurableType,
+        // MSI is optional, but SalableQtyProxy is the module's own class and is
+        // always constructible (it resolves the real MSI service at runtime and
+        // returns empty when MSI is absent). Inject it by type so DI wiring is
+        // independent of constructor argument order — a previous `mixed` +
+        // di.xml named-argument setup silently failed to inject once another
+        // constructor param was added before it, falling back to legacy qty.
+        // Not promoted (no `private`): it is copied into $salableQtyService, so
+        // a promoted property would be written-but-never-read.
+        ?SalableQtyProxy $salableQty = null,
     ) {
-        if (is_object($salableQty) && method_exists($salableQty, 'execute')) {
-            $this->salableQtyService = $salableQty;
-        }
+        $this->salableQtyService = $salableQty;
     }
 
     /**
@@ -79,7 +87,246 @@ class ProductFormatter
             return $this->formatConfigurable($product, $channelGroups, $eventType);
         }
 
+        // A configurable variation must never be emitted as a standalone
+        // product-{id} record: it is "Not Visible Individually" and orderable
+        // only through its parent. Re-sync the parent instead, so the child
+        // surfaces only as variation-{id} under product-{parentId}. Without
+        // this, a direct save of a variation (e.g. editing its stock) leaks a
+        // phantom top-level product into Emporiqa, flagged not-orderable.
+        $parentEvents = $this->redirectConfigurableChild($product);
+        if ($parentEvents !== null) {
+            return $parentEvents;
+        }
+
         return $this->formatStandalone($product, $channelGroups, $eventType);
+    }
+
+    /**
+     * If $product is a configurable variation (a child of one or more
+     * configurable parents), return the parent product events instead of a
+     * standalone product-{id} event — the variation belongs under its parent
+     * as variation-{id}. Returns null when the product is not a configurable
+     * child (the caller should format it normally), or an array (possibly
+     * empty, e.g. every parent is disabled) when it is.
+     *
+     * format() on a configurable parent takes the formatConfigurable() branch,
+     * so there is no recursion back into this method.
+     *
+     * @return array<int, array{type: string, data: array<string, mixed>}>|null
+     */
+    private function redirectConfigurableChild(Product $product): ?array
+    {
+        $childId = (int) $product->getId();
+        if ($childId <= 0) {
+            return null;
+        }
+
+        $parentIds = $this->configurableType->getParentIdsByChild($childId);
+        if (empty($parentIds)) {
+            return null;
+        }
+
+        $events = [];
+        $seen = [];
+        foreach ($parentIds as $parentId) {
+            $parentId = (int) $parentId;
+            if ($parentId <= 0 || isset($seen[$parentId])) {
+                continue;
+            }
+            $seen[$parentId] = true;
+            try {
+                /** @var Product $parent */
+                $parent = $this->productRepository->getById($parentId);
+                if ($parent->getTypeId() === Configurable::TYPE_CODE
+                    && (int) $parent->getStatus() === Status::STATUS_ENABLED) {
+                    array_push($events, ...$this->format($parent, false));
+                }
+            } catch (\Throwable $e) {
+                $this->logger->error('Emporiqa: Failed to re-sync configurable parent for variation', [
+                    'child_id' => $childId,
+                    'parent_id' => $parentId,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        return $events;
+    }
+
+    /**
+     * Format a stock/availability-only change as lightweight
+     * `product.availability` events.
+     *
+     * Unlike format(), this does NOT rebuild names, descriptions, prices,
+     * categories, images or attributes — it emits only the per-channel
+     * availability status and stock quantity. The payload shape matches the
+     * shared cross-platform contract:
+     *
+     *   {
+     *     type: "product.availability",
+     *     data: {
+     *       identification_number: "product-{id}" | "variation-{id}",
+     *       sku: "<sku>",
+     *       availability_statuses: { "<channel>": "<status>" },
+     *       stock_quantities:      { "<channel>": <int|null> }
+     *     }
+     *   }
+     *
+     * The channel keys and status mapping are identical to the full product
+     * event (both go through getStoreViewMap() + getStockInfo()), so a
+     * lightweight update overwrites the same fields the full event would set.
+     *
+     * For configurable products this emits one event per enabled child
+     * (variation-{id}) plus a parent event (product-{id}) whose availability
+     * is aggregated from the children (available if any child is available),
+     * mirroring formatConfigurable(). Parent stock_quantities are always null
+     * because parent stock is derived, not stored.
+     *
+     * @return array<int, array{type: string, data: array<string, mixed>}>
+     */
+    public function formatAvailability(Product $product): array
+    {
+        $map = $this->getStoreViewMap();
+        if (empty($map)) {
+            return [];
+        }
+
+        $productWebsiteIds = $product->getWebsiteIds();
+
+        $channelGroups = [];
+        foreach ($map as $storeId => $meta) {
+            if (!in_array($meta['website_id'], $productWebsiteIds)) {
+                continue;
+            }
+            $channelGroups[$meta['channel']][] = $storeId;
+        }
+
+        if (empty($channelGroups)) {
+            return [];
+        }
+
+        $channels = array_map('strval', array_keys($channelGroups));
+
+        if ($product->getTypeId() === Configurable::TYPE_CODE) {
+            return $this->formatAvailabilityConfigurable($product, $channels);
+        }
+
+        $stock = $this->collectAvailabilityForChannels($product, $channelGroups);
+
+        // A configurable variation is identified as variation-{id} (it lives
+        // under its parent), never product-{id} — matching the full event and
+        // avoiding a phantom standalone availability record.
+        $isVariation = !empty($this->configurableType->getParentIdsByChild((int) $product->getId()));
+        $prefix = $isVariation ? 'variation-' : 'product-';
+
+        return [[
+            'type' => 'product.availability',
+            'data' => [
+                'identification_number' => $prefix . $product->getId(),
+                'sku' => $product->getSku(),
+                'availability_statuses' => $stock['statuses'],
+                'stock_quantities' => $stock['quantities'],
+            ],
+        ]];
+    }
+
+    /**
+     * Lightweight availability for a configurable: per-child variation events
+     * plus an aggregated parent event.
+     *
+     * @param string[] $channels
+     * @return array<int, array{type: string, data: array<string, mixed>}>
+     */
+    private function formatAvailabilityConfigurable(Product $product, array $channels): array
+    {
+        $events = [];
+        $childStatusesByChannel = array_fill_keys($channels, self::AVAILABILITY_OUT_OF_STOCK);
+        $anyChild = false;
+
+        try {
+            $children = $product->getTypeInstance()->getUsedProducts($product);
+        } catch (\Throwable $e) {
+            $children = [];
+        }
+
+        foreach ($children as $child) {
+            if ((int) $child->getStatus() !== Status::STATUS_ENABLED) {
+                continue;
+            }
+
+            // Stock is not channel-scoped (MSI salable qty / legacy stock item
+            // are global), so read once and fan out across channels.
+            $info = $this->getStockInfo($child);
+            $statuses = array_fill_keys($channels, $info['status']);
+            $quantities = array_fill_keys($channels, $info['quantity']);
+
+            // Three-state ladder per channel (matches formatConfigurable()
+            // and the PrestaShop / WooCommerce reference): a plainly
+            // available child sets the parent 'available' and can't be
+            // overridden; a backorder-able child surfaces 'backorder' only
+            // while no available child has been seen for that channel.
+            foreach ($channels as $channel) {
+                if ($info['status'] === self::AVAILABILITY_AVAILABLE) {
+                    $childStatusesByChannel[$channel] = self::AVAILABILITY_AVAILABLE;
+                } elseif ($info['status'] === self::AVAILABILITY_BACKORDER
+                    && $childStatusesByChannel[$channel] !== self::AVAILABILITY_AVAILABLE
+                ) {
+                    $childStatusesByChannel[$channel] = self::AVAILABILITY_BACKORDER;
+                }
+            }
+            $anyChild = true;
+
+            $events[] = [
+                'type' => 'product.availability',
+                'data' => [
+                    'identification_number' => 'variation-' . $child->getId(),
+                    'sku' => $child->getSku(),
+                    'availability_statuses' => $statuses,
+                    'stock_quantities' => $quantities,
+                ],
+            ];
+        }
+
+        // Parent: availability aggregated from children, stock always null
+        // (parent has no stored quantity — matches formatConfigurable()).
+        $parentEvent = [
+            'type' => 'product.availability',
+            'data' => [
+                'identification_number' => 'product-' . $product->getId(),
+                'sku' => $product->getSku(),
+                'availability_statuses' => $anyChild
+                    ? $childStatusesByChannel
+                    : array_fill_keys($channels, self::AVAILABILITY_OUT_OF_STOCK),
+                'stock_quantities' => array_fill_keys($channels, null),
+            ],
+        ];
+
+        array_unshift($events, $parentEvent);
+
+        return $events;
+    }
+
+    /**
+     * Resolve per-channel availability status + quantity for a standalone
+     * (non-configurable) product.
+     *
+     * Stock is not language-scoped, so we read it once per channel from the
+     * first store view of that channel — no full store emulation needed.
+     *
+     * @param array<string, int[]> $channelGroups Channel → store view IDs
+     * @return array{statuses: array<string, string>, quantities: array<string, int|null>}
+     */
+    private function collectAvailabilityForChannels(Product $product, array $channelGroups): array
+    {
+        $channels = array_map('strval', array_keys($channelGroups));
+
+        // Stock is global (not channel/language-scoped) — read once, fan out.
+        $info = $this->getStockInfo($product);
+
+        return [
+            'statuses' => array_fill_keys($channels, $info['status']),
+            'quantities' => array_fill_keys($channels, $info['quantity']),
+        ];
     }
 
     /**
@@ -99,7 +346,7 @@ class ProductFormatter
             try {
                 $store = $this->storeManager->getStore($storeId);
                 $this->storeViewMap[$storeId] = [
-                    'website_id' => $store->getWebsiteId(),
+                    'website_id' => (string) $store->getWebsiteId(),
                     'channel' => $this->config->getChannel($storeId),
                 ];
             } catch (\Throwable $e) {
@@ -164,6 +411,8 @@ class ProductFormatter
         $allBrands = [];
         $allAvailability = [];
         $allStock = [];
+        $allMinQty = [];
+        $allMaxQty = [];
         $allImages = [];
 
         foreach ($channelGroups as $channel => $storeViewIds) {
@@ -179,6 +428,8 @@ class ProductFormatter
             $images = null;
             $availabilityStatus = null;
             $stockQuantity = null;
+            $minOrderQty = null;
+            $maxOrderQty = null;
             $isFirstStoreView = true;
 
             foreach ($storeViewIds as $storeId) {
@@ -195,9 +446,9 @@ class ProductFormatter
                     );
 
                     $names[$language] = $storeProduct->getName();
-                    $descriptions[$language] = $storeProduct->getDescription()
-                        ? strip_tags($storeProduct->getDescription())
-                        : '';
+                    $descriptions[$language] = $this->stripHtmlForText(
+                        (string) $storeProduct->getDescription()
+                    );
                     $links[$language] = $storeProduct->getProductUrl();
                     $attrs = $this->getProductAttributes($storeProduct);
                     $attributes[$language] = $attrs ?: (object) [];
@@ -212,6 +463,8 @@ class ProductFormatter
                         $stockInfo = $this->getStockInfo($storeProduct);
                         $availabilityStatus = $stockInfo['status'];
                         $stockQuantity = $stockInfo['quantity'];
+                        $minOrderQty = $this->getMinOrderQty($storeProduct);
+                        $maxOrderQty = $this->getMaxOrderQty($storeProduct);
                         $isFirstStoreView = false;
                     }
                 } catch (\Throwable $e) {
@@ -240,6 +493,8 @@ class ProductFormatter
             }
             $allAvailability[$channel] = $availabilityStatus ?? self::AVAILABILITY_OUT_OF_STOCK;
             $allStock[$channel] = $stockQuantity;
+            $allMinQty[$channel] = $minOrderQty ?? 1;
+            $allMaxQty[$channel] = $maxOrderQty;
             $allImages[$channel] = $images ?? [];
         }
 
@@ -259,6 +514,11 @@ class ProductFormatter
             'prices' => $allPrices,
             'availability_statuses' => $allAvailability,
             'stock_quantities' => $allStock,
+            'min_order_quantities' => $allMinQty,
+            'max_order_quantities' => $allMaxQty,
+            'available_for_order' => $this->isAvailableForOrder($product),
+            'condition' => $this->getCondition($product),
+            'is_virtual' => $this->isVirtual($product),
             'images' => $allImages,
             'is_parent' => false,
             'parent_sku' => null,
@@ -290,6 +550,8 @@ class ProductFormatter
         $allCategories = [];
         $allBrands = [];
         $allImages = [];
+        $allMinQty = [];
+        $allMaxQty = [];
         $allVariationAttributes = [];
 
         foreach ($channelGroups as $channel => $storeViewIds) {
@@ -304,6 +566,8 @@ class ProductFormatter
             $variationAttrs = [];
             $brand = null;
             $images = null;
+            $minOrderQty = null;
+            $maxOrderQty = null;
             $isFirstStoreView = true;
 
             foreach ($storeViewIds as $storeId) {
@@ -320,9 +584,9 @@ class ProductFormatter
                     );
 
                     $names[$language] = $storeProduct->getName();
-                    $descriptions[$language] = $storeProduct->getDescription()
-                        ? strip_tags($storeProduct->getDescription())
-                        : '';
+                    $descriptions[$language] = $this->stripHtmlForText(
+                        (string) $storeProduct->getDescription()
+                    );
                     $links[$language] = $storeProduct->getProductUrl();
                     $attrs = $this->getProductAttributes($storeProduct);
                     $attributes[$language] = $attrs ?: (object) [];
@@ -341,6 +605,8 @@ class ProductFormatter
                     if ($isFirstStoreView) {
                         $brand = $this->getBrand($storeProduct);
                         $images = $this->getProductImages($storeProduct);
+                        $minOrderQty = $this->getMinOrderQty($storeProduct);
+                        $maxOrderQty = $this->getMaxOrderQty($storeProduct);
                         $isFirstStoreView = false;
                     }
                 } catch (\Throwable $e) {
@@ -368,6 +634,8 @@ class ProductFormatter
                 $allBrands[$channel] = $brand;
             }
             $allImages[$channel] = $images ?? [];
+            $allMinQty[$channel] = $minOrderQty ?? 1;
+            $allMaxQty[$channel] = $maxOrderQty;
             $allVariationAttributes[$channel] = $variationAttrs;
         }
 
@@ -395,20 +663,29 @@ class ProductFormatter
             }
         }
 
-        // Aggregate parent availability from children:
-        // available if at least one child is available, otherwise out_of_stock
+        // Aggregate parent availability from children using a three-state
+        // ladder so a child on backorder is preserved as 'backorder' on the
+        // parent rather than collapsed to 'available'. A plainly available
+        // child wins outright; otherwise a backorder-able child surfaces the
+        // parent as 'backorder' (still sellable); only when every child is
+        // out of stock does the parent fall to 'out_of_stock'. Matches the
+        // PrestaShop / WooCommerce reference aggregation so all integrations
+        // label a backorder-only configurable product identically.
         $parentAvailability = [];
         foreach ($channels as $ch) {
             $ch = (string) $ch;
-            $hasAvailable = false;
+            $status = self::AVAILABILITY_OUT_OF_STOCK;
             foreach ($childEvents as $childEvent) {
                 $childStatus = $childEvent['data']['availability_statuses'][$ch] ?? null;
-                if ($childStatus === self::AVAILABILITY_AVAILABLE || $childStatus === self::AVAILABILITY_BACKORDER) {
-                    $hasAvailable = true;
+                if ($childStatus === self::AVAILABILITY_AVAILABLE) {
+                    $status = self::AVAILABILITY_AVAILABLE;
                     break;
                 }
+                if ($childStatus === self::AVAILABILITY_BACKORDER) {
+                    $status = self::AVAILABILITY_BACKORDER;
+                }
             }
-            $parentAvailability[$ch] = $hasAvailable ? self::AVAILABILITY_AVAILABLE : self::AVAILABILITY_OUT_OF_STOCK;
+            $parentAvailability[$ch] = $status;
         }
 
         $data = [
@@ -423,6 +700,11 @@ class ProductFormatter
             'prices' => $allPrices,
             'availability_statuses' => $parentAvailability,
             'stock_quantities' => array_fill_keys(array_map('strval', $channels), null),
+            'min_order_quantities' => $allMinQty,
+            'max_order_quantities' => $allMaxQty,
+            'available_for_order' => $this->isAvailableForOrder($product),
+            'condition' => $this->getCondition($product),
+            'is_virtual' => $this->isVirtual($product),
             'images' => $allImages,
             'is_parent' => true,
             'parent_sku' => null,
@@ -463,6 +745,8 @@ class ProductFormatter
         $allImages = [];
         $allAvailability = [];
         $allStock = [];
+        $allMinQty = [];
+        $allMaxQty = [];
 
         foreach ($channelGroups as $channel => $storeViewIds) {
             $channel = (string) $channel;
@@ -476,6 +760,8 @@ class ProductFormatter
             $brand = null;
             $images = null;
             $stockInfo = null;
+            $minOrderQty = null;
+            $maxOrderQty = null;
             $isFirstStoreView = true;
 
             foreach ($storeViewIds as $storeId) {
@@ -525,9 +811,9 @@ class ProductFormatter
                     }
 
                     $names[$language] = $variantName;
-                    $descriptions[$language] = $storeParent->getDescription()
-                        ? strip_tags($storeParent->getDescription())
-                        : '';
+                    $descriptions[$language] = $this->stripHtmlForText(
+                        (string) $storeParent->getDescription()
+                    );
                     $links[$language] = $storeParent->getProductUrl();
                     $merged = array_merge(
                         $this->getProductAttributes($storeParent),
@@ -544,6 +830,8 @@ class ProductFormatter
                         $childImages = $this->getProductImages($storeChild);
                         $images = !empty($childImages) ? $childImages : $this->getProductImages($storeParent);
                         $stockInfo = $this->getStockInfo($storeChild);
+                        $minOrderQty = $this->getMinOrderQty($storeChild);
+                        $maxOrderQty = $this->getMaxOrderQty($storeChild);
                         $isFirstStoreView = false;
                     }
                 } catch (\Throwable $e) {
@@ -574,6 +862,8 @@ class ProductFormatter
             $allImages[$channel] = $images ?? [];
             $allAvailability[$channel] = $stockInfo ? $stockInfo['status'] : self::AVAILABILITY_OUT_OF_STOCK;
             $allStock[$channel] = $stockInfo ? $stockInfo['quantity'] : null;
+            $allMinQty[$channel] = $minOrderQty ?? 1;
+            $allMaxQty[$channel] = $maxOrderQty;
         }
 
         if (empty($allNames)) {
@@ -592,6 +882,17 @@ class ProductFormatter
             'prices' => $allPrices,
             'availability_statuses' => $allAvailability,
             'stock_quantities' => $allStock,
+            'min_order_quantities' => $allMinQty,
+            'max_order_quantities' => $allMaxQty,
+            // A variation is always "Not Visible Individually" in Magento (you
+            // buy it through the parent), so the visibility-based check used for
+            // standalone products would wrongly flag every variation
+            // not-orderable. A variation is orderable as long as it's enabled;
+            // disabled children are already skipped before reaching here.
+            // Matches the WooCommerce/Sylius reference integrations.
+            'available_for_order' => (int) $child->getStatus() === Status::STATUS_ENABLED,
+            'condition' => $this->getCondition($child),
+            'is_virtual' => $this->isVirtual($child),
             'images' => $allImages,
             'is_parent' => false,
             'parent_sku' => $parent->getSku(),
@@ -823,6 +1124,130 @@ class ProductFormatter
         return 0;
     }
 
+    /**
+     * Strip Magento-specific noise from a raw HTML description, leaving the
+     * structural HTML intact for Emporiqa's downstream BeautifulSoup parser
+     * to handle (it extracts text with paragraph boundaries via
+     * `get_text(separator="\n", strip=True)`).
+     *
+     * What we strip:
+     *   - `<style>` block content. Magento Page Builder serializes its CSS
+     *     rules inline (e.g. `<style>#html-body [data-pb-style=…]{…}</style>`),
+     *     and BeautifulSoup's `get_text` includes `<style>` content by
+     *     default — without this step, the CSS leaks into shopper-facing
+     *     recommendations.
+     *   - `<script>` and `<noscript>` content (same reason).
+     *   - HTML comments (TinyMCE / WYSIWYG artifacts, IE conditional blocks).
+     *
+     * What we keep: paragraph / heading / list / table tags. Emporiqa's
+     * chunker uses those to segment content semantically.
+     *
+     * This mirrors PrestaShop and WooCommerce product handling, which send
+     * raw HTML. Only the Magento-specific Page Builder CSS injection
+     * requires our intervention.
+     */
+    private function stripHtmlForText(string $html): string
+    {
+        if ($html === '') {
+            return '';
+        }
+        $cleaned = preg_replace('#<(style|script|noscript)\b[^>]*>.*?</\1>#is', '', $html);
+        $cleaned = preg_replace('#<!--.*?-->#s', '', (string) $cleaned);
+        return trim((string) $cleaned);
+    }
+
+    /**
+     * Per-product minimum order quantity. Read from the legacy
+     * `cataloginventory_stock_item.min_sale_qty` column via StockRegistry —
+     * MSI doesn't expose a per-product minimum (only per-source stock counts).
+     * Clamped to >=1 so a misconfigured 0 never breaks the cart math; the
+     * column default is 1 anyway. Same shape as PrestaShop:
+     * `min_order_quantities: {channel_key: int}` lives next to
+     * `stock_quantities` in the payload.
+     */
+    private function getMinOrderQty(Product $product): int
+    {
+        try {
+            $stockItem = $this->stockRegistry->getStockItem($product->getId());
+            $min = (int) $stockItem->getMinSaleQty();
+            return max(1, $min);
+        } catch (\Throwable $e) {
+            return 1;
+        }
+    }
+
+    /**
+     * Per-product maximum order quantity. Read from the legacy
+     * `cataloginventory_stock_item.max_sale_qty` column via StockRegistry —
+     * MSI doesn't expose a per-product maximum. A value of <= 0 means "no
+     * limit" and is returned as null. Same shape as `getMinOrderQty()`:
+     * `max_order_quantities: {channel_key: int|null}` lives next to
+     * `min_order_quantities` in the payload.
+     */
+    private function getMaxOrderQty(Product $product): ?int
+    {
+        try {
+            $stockItem = $this->stockRegistry->getStockItem($product->getId());
+            $max = (int) $stockItem->getMaxSaleQty();
+            return $max > 0 ? $max : null;
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
+    /**
+     * Whether the product can be ordered via the chat assistant. True when the
+     * product is enabled AND visible (visibility != "not visible individually")
+     * — a product hidden from catalog and search has no public buy path.
+     * Product-level scalar (same across channels); defaults to true on error.
+     */
+    private function isAvailableForOrder(Product $product): bool
+    {
+        try {
+            if ((int) $product->getStatus() !== Status::STATUS_ENABLED) {
+                return false;
+            }
+            return (int) $product->getVisibility() !== Visibility::VISIBILITY_NOT_VISIBLE;
+        } catch (\Throwable $e) {
+            return true;
+        }
+    }
+
+    /**
+     * Optional product condition (e.g. "new", "used", "refurbished").
+     *
+     * Magento core has no condition concept, so we read an optional EAV /
+     * custom attribute named `condition` if the merchant has added one,
+     * preferring its option label via getAttributeText(). Returns null when
+     * the attribute is absent or empty — defensive by design.
+     */
+    private function getCondition(Product $product): ?string
+    {
+        try {
+            $text = $product->getAttributeText('condition');
+            if ($text) {
+                return is_array($text) ? implode(', ', $text) : (string) $text;
+            }
+        } catch (\Throwable $e) {
+            // No `condition` attribute on this attribute set — fall through.
+        }
+
+        $raw = $product->getData('condition');
+        if ($raw !== null && $raw !== '' && !is_array($raw)) {
+            return (string) $raw;
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether the product is non-shippable (virtual or downloadable).
+     */
+    private function isVirtual(Product $product): bool
+    {
+        return in_array($product->getTypeId(), ['virtual', 'downloadable'], true);
+    }
+
     private function getStockInfo(Product $product): array
     {
         // Try MSI first
@@ -834,8 +1259,41 @@ class ProductFormatter
                     foreach ($salableData as $stockData) {
                         $totalQty += (float) ($stockData['qty'] ?? 0);
                     }
+                    if ($totalQty > 0) {
+                        return [
+                            'status' => self::AVAILABILITY_AVAILABLE,
+                            'quantity' => (int) $totalQty,
+                        ];
+                    }
+
+                    // Salable qty is 0, but that does not by itself mean the item
+                    // is unsellable: an unmanaged (manage_stock=No) item is sold
+                    // as unlimited, and a managed item with backorders enabled is
+                    // still orderable. Consult the same sellability signals as the
+                    // legacy branch so the chat is not told an in-fact-sellable
+                    // item is plain out_of_stock.
+                    try {
+                        $stockItem = $this->stockRegistry->getStockItem($product->getId());
+                        if (!(bool) $stockItem->getManageStock()) {
+                            return [
+                                'status' => self::AVAILABILITY_AVAILABLE,
+                                'quantity' => null,
+                            ];
+                        }
+                        if ($stockItem->getBackorders() > 0) {
+                            return [
+                                'status' => self::AVAILABILITY_BACKORDER,
+                                'quantity' => (int) $totalQty,
+                            ];
+                        }
+                    } catch (\Throwable $e) {
+                        // Stock-item read failed; fall through to the
+                        // out_of_stock default below (the legacy branch would
+                        // hit the same failing getStockItem() call anyway).
+                    }
+
                     return [
-                        'status' => $totalQty > 0 ? self::AVAILABILITY_AVAILABLE : self::AVAILABILITY_OUT_OF_STOCK,
+                        'status' => self::AVAILABILITY_OUT_OF_STOCK,
                         'quantity' => (int) $totalQty,
                     ];
                 }
@@ -848,13 +1306,30 @@ class ProductFormatter
         try {
             $stockItem = $this->stockRegistry->getStockItem($product->getId());
             $isInStock = $stockItem->getIsInStock();
-            $qty = $stockItem->getManageStock() ? (int) $stockItem->getQty() : null;
+            $manageStock = (bool) $stockItem->getManageStock();
+            $qty = $manageStock ? (int) $stockItem->getQty() : null;
 
-            $status = self::AVAILABILITY_OUT_OF_STOCK;
-            if ($isInStock) {
-                $status = ($qty !== null && $qty <= 0 && $stockItem->getBackorders() > 0)
-                    ? self::AVAILABILITY_BACKORDER
-                    : self::AVAILABILITY_AVAILABLE;
+            // When stock is managed, derive availability from the live quantity
+            // + backorders rather than the denormalized is_in_stock flag.
+            // Magento can update is_in_stock separately from (and a beat after)
+            // the quantity, so at the moment our stock-change observer fires it
+            // may still hold the pre-save value — leaking a stale "available"
+            // for a just-sold-out item, or "out_of_stock" for a just-restocked
+            // one (with quantity > 0). The quantity is already correct at that
+            // point. Unmanaged stock has no quantity, so it falls back to the
+            // is_in_stock flag. Mirrors the WooCommerce formatter fix.
+            if ($manageStock) {
+                if ($qty > 0) {
+                    $status = self::AVAILABILITY_AVAILABLE;
+                } elseif ($stockItem->getBackorders() > 0) {
+                    $status = self::AVAILABILITY_BACKORDER;
+                } else {
+                    $status = self::AVAILABILITY_OUT_OF_STOCK;
+                }
+            } else {
+                $status = $isInStock
+                    ? self::AVAILABILITY_AVAILABLE
+                    : self::AVAILABILITY_OUT_OF_STOCK;
             }
 
             return [

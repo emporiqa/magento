@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<!--
+ ~ One-click connect handshake state.
+ ~
+ ~ Each row holds the PKCE verifier for a single in-flight handshake,
+ ~ keyed by SHA-256 of the random state token. Rows expire after 5 min
+ ~ (ConnectService::NONCE_TTL_SECONDS) and are consumed atomically on
+ ~ callback. Never holds merchant secrets or PII.
+ -->
+<schema xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="urn:magento:framework:Setup/Declaration/Schema/etc/schema.xsd">
+    <table name="emporiqa_connect_nonce" resource="default" engine="innodb" comment="Emporiqa one-click connect nonces">
+        <column xsi:type="varchar" name="state_hash" nullable="false" length="64" comment="SHA-256 of state, hex"/>
+        <column xsi:type="varchar" name="verifier" nullable="false" length="128" comment="PKCE code verifier"/>
+        <column xsi:type="int" name="created_at" padding="10" unsigned="true" nullable="false" comment="Unix timestamp"/>
+        <constraint xsi:type="primary" referenceId="PRIMARY">
+            <column name="state_hash"/>
+        </constraint>
+        <index referenceId="EMPORIQA_CONNECT_NONCE_CREATED_AT" indexType="btree">
+            <column name="created_at"/>
+        </index>
+    </table>
+</schema>

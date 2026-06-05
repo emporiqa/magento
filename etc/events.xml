@@ -1,6 +1,9 @@
 <?xml version="1.0"?>
 <config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="urn:magento:framework:Event/etc/events.xsd">
+    <event name="catalog_product_save_before">
+        <observer name="emporiqa_product_save_before" instance="Emporiqa\ChatAssistant\Observer\ProductSaveBeforeObserver"/>
+    </event>
     <event name="catalog_product_save_after">
         <observer name="emporiqa_product_save" instance="Emporiqa\ChatAssistant\Observer\ProductSaveObserver"/>
     </event>
@@ -13,7 +16,32 @@
     <event name="cms_page_delete_before">
         <observer name="emporiqa_page_delete" instance="Emporiqa\ChatAssistant\Observer\CmsPageDeleteObserver"/>
     </event>
-    <event name="sales_order_save_after">
+    <!--
+        order.completed primary trigger.
+
+        Previously listened to `sales_order_save_after`, which fires on
+        EVERY order mutation (status change, comment, shipment, invoice).
+        The `emporiqa_order_tracked` dedup flag prevented duplicate
+        sends, but the observer still ran dozens of times per order
+        lifecycle wastefully. `sales_order_place_after` fires exactly
+        once at order placement — the right semantics for chat-to-purchase
+        attribution.
+
+        For standard frontend checkout, `CheckoutSessionObserver`
+        (subscribed to `checkout_submit_all_after`) runs FIRST: it reads
+        the `emporiqa_sid` cookie, persists `emporiqa_session_id` to the
+        order, sends the webhook, and sets `emporiqa_order_tracked=1`.
+        `OrderCompleteObserver` then runs on `sales_order_place_after`,
+        sees the tracked flag, and short-circuits.
+
+        For REST `/V1/orders`, GraphQL `placeOrder`, admin "Create
+        Order", and multishipping flows, `CheckoutSessionObserver` does
+        NOT run (no `checkout_submit_all_after`). `OrderCompleteObserver`
+        is the only emitter for those paths — and it now also attempts
+        a cookie read as a fallback, in case the order WAS placed from
+        a frontend context (e.g. AJAX REST call from the storefront).
+    -->
+    <event name="sales_order_place_after">
         <observer name="emporiqa_order_complete" instance="Emporiqa\ChatAssistant\Observer\OrderCompleteObserver"/>
     </event>
     <event name="checkout_submit_all_after">

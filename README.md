@@ -1,8 +1,12 @@
 # Emporiqa Chat Assistant for Magento 2
 
-The [Emporiqa](https://emporiqa.com?utm_source=github&utm_medium=readme&utm_campaign=magento_module) AI chatbot for Magento 2 (Open Source and Adobe Commerce), an online salesperson that closes sales in your Magento store. The module syncs your product catalog and CMS pages to Emporiqa, embeds the chat widget on your storefront, and exposes endpoints for in-chat cart operations and order tracking.
+A shopper types "warm jacket under 100, waterproof" into your store. Your search returns 200 jackets sorted by relevance. None of them match what the shopper asked for.
 
-The chatbot acts like an online salesperson. Shoppers describe what they need (or upload a photo of something they like), it finds matching products from your catalog, handles objections, answers questions from your CMS pages, compares items, and walks them to cart and checkout in 65+ languages.
+The [Emporiqa](https://emporiqa.com?utm_source=github&utm_medium=readme&utm_campaign=magento_module) AI chatbot for Magento 2 (Open Source and Adobe Commerce) is an online salesperson that closes sales in your Magento store. The module syncs your product catalog and CMS pages to Emporiqa, embeds the chat widget on your storefront, and exposes endpoints for in-chat cart operations and order tracking.
+
+The chatbot acts like an online salesperson. Shoppers describe what they need (or upload a photo of something they like), it finds matching products from your catalog, handles objections (suggests alternatives instead of a discount when something is too expensive), answers questions from your CMS pages, compares items, and walks them to cart and checkout in 65+ languages.
+
+**Setup is one click.** Install the module, click **Connect to Emporiqa** under Stores > Configuration > Emporiqa, sign in (or sign up free), and your Store ID and Connection Secret are saved for you. Then open the Dashboard and send your catalog.
 
 [![Emporiqa chat widget recommending wireless headphones from the store's catalog, with a product card showing price, stock, and an add-to-cart button](docs/images/product-search.jpg)](https://demo.emporiqa.com)
 
@@ -14,14 +18,14 @@ The chatbot acts like an online salesperson. Shoppers describe what they need (o
 - **Visual Search**: Shoppers upload a photo in the widget; the chatbot matches it against your synced Magento catalog (no extra config required)
 - **Brand-Safe Answers**: Every reply comes from your synced products and CMS pages, never from training data. Low-confidence questions hand off to your team
 - **Chat Widget**: Embeds the Emporiqa chat widget on all enabled store views
-- **Product Sync**: Real-time webhook sync of catalog products (simple, configurable, and variations)
+- **Product Sync**: Real-time webhook sync of catalog products (simple, configurable plus variations, grouped, bundle, virtual, downloadable)
 - **Page Sync**: Synchronization of CMS pages with per-store-view content
 - **In-Chat Cart**: Add, update, and remove cart items via REST API. Proceed to checkout from the chat widget
 - **Order Tracking**: Built-in order lookup with HMAC signature verification and email validation
 - **Multi-language**: Per-store-view language mapping with consolidated multilingual webhook events
 - **Multi-channel**: Automatic channel derivation from Magento website code
 - **Conversion Tracking**: Order completion events for chat-attributed revenue reporting
-- **Async Queue**: Magento DB message queue for non-blocking webhook delivery
+- **Bounded background delivery**: Product, page, stock, and order events are pushed to Magento's MessageQueue from observers, then sent to Emporiqa by a background consumer. Merchant requests (save product, place order) never wait on outbound HTTP
 - **Admin Sync UI**: Trigger full sync from admin panel with progress tracking
 - **CLI Commands**: Full sync, page sync, product sync, and connection test commands
 - **MSI Support**: Salable quantity via Multi-Source Inventory with automatic fallback to legacy stock
@@ -58,6 +62,36 @@ bin/magento setup:upgrade
 bin/magento cache:flush
 ```
 
+## Quick Start
+
+Three steps. Most stores are live in a few minutes.
+
+### 1. Connect
+
+Click **Emporiqa** in the admin sidebar. The **Dashboard** opens with a Welcome card that asks for two settings:
+
+- **Store views to sync**: the chat widget will appear on the views you pick, each in its own language.
+- **Brand attribute**: the product attribute that holds the brand or manufacturer (used for "a Bosch dishwasher" style queries). Leave on **None** if your catalog has no brand concept.
+
+Pick them and click **Connect to Emporiqa**. You will be redirected to emporiqa.com, asked to sign in (or sign up free), and prompted to pick which Emporiqa store to link. Then you land back in Magento with your Store ID and Connection Secret already saved, the module enabled, and your two settings persisted.
+
+Already have credentials? Open **Stores > Configuration > Emporiqa > Chat Assistant** and use the **Manual credentials (advanced)** section.
+
+### 2. Send your catalog
+
+Once the handshake completes, the Welcome card on the Dashboard flips to **Connected. Ready to send your catalog.** Click **Send my catalog** to push products and CMS pages in the background. Progress is shown live.
+
+CLI is also available for large catalogs:
+
+```bash
+bin/magento emporiqa:sync:products
+bin/magento emporiqa:sync:pages
+```
+
+### 3. Verify
+
+The chat widget appears automatically on your enabled store views. Open the storefront, click the chat bubble, and ask "what wireless headphones do you have under 200?" (replace with something from your catalog). The chatbot recommends real products from your store.
+
 ## Configuration
 
 Navigate to **Stores > Configuration > Emporiqa > Chat Assistant**.
@@ -66,37 +100,32 @@ Navigate to **Stores > Configuration > Emporiqa > Chat Assistant**.
 
 | Setting | Description |
 |---------|-------------|
-| Enabled | Master toggle for the module |
+| Connect to Emporiqa | Primary one-click setup. Mints a state nonce, sends you to emporiqa.com to sign in and pick a store, and writes the credentials back |
+| Enabled Store Views | Store views to sync and display the widget on. Defaults to every active store view on install |
+| Brand Attribute | **Important.** Product attribute that holds the brand or manufacturer. Used by the chat assistant for queries like "a Bosch dishwasher with steam". Leave empty only if your catalog has no brand concept |
+| Order Tracking URL | Auto-generated, read-only. Appears after you connect. Copy this into your [Emporiqa dashboard](https://emporiqa.com/platform/store-settings/?tab=integration#order-tracking) |
+
+The module is active whenever Store ID and Connection Secret are both set. There is no separate Enabled toggle. To pause the module without uninstalling, clear the Store ID or run `bin/magento module:disable Emporiqa_ChatAssistant`. Order tracking is always enabled and always verifies the customer's billing email. No toggles required.
+
+### Manual credentials (advanced)
+
+Collapsed by default. Use this only if the one-click connect did not finish, or if you are pasting credentials from your Emporiqa dashboard:
+
+| Setting | Description |
+|---------|-------------|
 | Store ID | Your Emporiqa store identifier ([find it here](https://emporiqa.com/platform/store-settings/?tab=integration#integration-overview)) |
 | Connection Secret | HMAC-SHA256 signing key ([find it here](https://emporiqa.com/platform/store-settings/?tab=integration#integration-overview)) |
-| Enabled Store Views | Store views to sync and display the widget on |
-| Order Tracking URL | Auto-generated, read-only. Copy this into your [Emporiqa dashboard](https://emporiqa.com/platform/store-settings/?tab=integration#order-tracking) |
-
-Order tracking is always enabled and always verifies the customer's billing email — no toggles required.
 
 ### Advanced
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| Sync Products | Yes | Product sync toggle — leave on unless you specifically want to stop propagating product changes |
-| Sync CMS Pages | Yes | CMS page sync toggle — leave on unless you specifically want to stop propagating page changes |
-| Brand Attribute | *(empty)* | Magento product attribute to use as brand. Leave empty if your catalog does not use brands |
+| Sync Products | Yes | Product sync toggle. Leave on unless you specifically want to stop propagating product changes |
+| Sync CMS Pages | Yes | CMS page sync toggle. Leave on unless you specifically want to stop propagating page changes |
 | Webhook URL | `https://emporiqa.com/webhooks/sync` | Only change for custom instances |
 | Batch Size | 50 | Items per webhook request (max 500) |
 
-## Quick Start
-
-1. Enter your **Store ID** and **Connection Secret**
-2. Select the store views you want to sync
-3. Go to **Emporiqa > Sync Dashboard** and click **Test Connection**
-4. Run initial sync:
-
-```bash
-bin/magento emporiqa:sync:products
-bin/magento emporiqa:sync:pages
-```
-
-The chat widget appears automatically on all enabled store views.
+For a staging Emporiqa environment, set the `system/default/emporiqa/advanced/base_url` value in `app/etc/env.php` (the admin-facing field was removed in v1.1.1; the env override is still honored).
 
 ## Usage
 
@@ -105,10 +134,11 @@ The chat widget appears automatically on all enabled store views.
 Once configured, the module syncs data in real-time when:
 
 - A product is created, updated, or deleted
+- A product's **stock or availability changes only** (no other edit), emits a lightweight `product.availability` event instead of rebuilding the whole product (see below)
 - A CMS page is created, updated, or deleted
 - An order is completed (conversion tracking)
 
-Events are queued via Magento's DB message queue and processed asynchronously. Run the consumer with:
+Each observer pushes a small task to Magento's DB message queue and returns. A background consumer reads the queue and POSTs to Emporiqa. Merchant requests (save product, place order) never block on the outbound HTTP. Run the consumer with:
 
 ```bash
 bin/magento queue:consumers:start emporiqa.webhook.consumer
@@ -116,13 +146,57 @@ bin/magento queue:consumers:start emporiqa.webhook.consumer
 
 Or rely on Magento's cron-based consumer processing.
 
+### Lightweight availability events
+
+When **only** a product's stock quantity or in-stock status changes (admin inventory grid, REST/MSI source-item save, CSV import, credit-memo "return to stock", or an order checkout/cancel/shipment), the module emits a compact `product.availability` event instead of rebuilding the entire product. The payload carries just the fields that changed:
+
+```json
+{
+  "identification_number": "product-123",
+  "sku": "PROD-123",
+  "availability_statuses": {"base": "out_of_stock"},
+  "stock_quantities": {"base": 0}
+}
+```
+
+It uses the same channel keys and status values as the full product event, so it overwrites exactly those fields and nothing else, avoiding the cost of reformatting names, descriptions, prices, categories, and images on every stock tick. A full content edit still sends the complete `product.updated` event, and when a product is saved fully in the same request, its redundant availability event is suppressed.
+
+### Keeping your catalog in sync
+
+The module pushes per-product changes (price, stock, description, images, status, deletion) and per-page changes to Emporiqa automatically via Magento observers and the queue consumer. As long as Magento cron is running and the `cron_consumers_runner` job is enabled, these flow through in real time.
+
+**Verify cron is running.** Required for the queue consumer to drain. If it isn't, the Dashboard will show a yellow "Webhook consumer may not be running" banner with the stuck message count. Check with:
+
+```bash
+bin/magento cron:status
+```
+
+If something looks wrong, start the consumer directly while you investigate:
+
+```bash
+bin/magento queue:consumers:start emporiqa.webhook.consumer
+```
+
+**Re-run a full sync from the Dashboard when:**
+
+- You **add a new store view** in a new language or currency. Existing products won't carry the new translations or price entries until they're re-sent.
+- You **rename, move, or delete a category**. Category paths are part of every assigned product's payload, and category-level events don't auto re-emit affected products.
+- You **change tax rates or tax rules** that affect displayed prices. The `price_incl_tax` and `price_excl_tax` fields need refreshing on existing products.
+- You **add or modify catalog price rules** that change `current_price` across a range of products.
+- You **change the brand attribute mapping** under Stores > Configuration > Emporiqa > Chat Assistant > General Settings.
+- You **import products in bulk** from a CSV, REST API, or migration script (some bulk paths bypass the standard product save observer).
+- A **custom script or another module writes catalog data directly to the database**.
+- **Emporiqa was unreachable for an extended period** (network outage, planned maintenance, expired credentials). The queue retries for a while, but messages eventually time out.
+
+As a safety net, run a full sync once a week to catch any drift that may have built up from background failures.
+
 ### Admin Sync UI
 
-Navigate to **Emporiqa > Sync Dashboard** for:
+Navigate to **Emporiqa > Dashboard** for:
 
-- **Sync Products** — full product catalog sync with progress bar
-- **Sync Pages** — full CMS page sync with progress bar
-- **Test Connection** — verify webhook connectivity
+- **Sync Products**: full product catalog sync with progress bar
+- **Sync Pages**: full CMS page sync with progress bar
+- **Test Connection**: verify webhook connectivity
 
 ### CLI Commands
 
@@ -150,9 +224,9 @@ bin/magento emporiqa:sync:products --dry-run
 
 Each sync operation creates a session that tracks what was sent:
 
-1. `sync.start` — opens a session (includes `session_id` and `entity`)
-2. Batched events — product/page data with `sync_session_id`
-3. `sync.complete` — closes the session (items not in session are marked deleted on the backend)
+1. `sync.start`: opens a session (includes `session_id` and `entity`)
+2. Batched events: product/page data with `sync_session_id`
+3. `sync.complete`: closes the session (items not in session are marked deleted on the backend)
 
 Sessions expire after 24 hours. For large catalogs, adjust `--batch-size` to ensure completion within this window.
 
@@ -176,7 +250,12 @@ Each product is sent as a single event containing all language translations:
   "prices": {"base": [{"currency": "EUR", "current_price": 79.99, "regular_price": 99.99}]},
   "availability_statuses": {"base": "available"},
   "stock_quantities": {"base": 42},
+  "min_order_quantities": {"base": 1},
+  "max_order_quantities": {"base": 10},
   "images": {"base": ["https://store.com/media/catalog/product/jacket.jpg"]},
+  "available_for_order": true,
+  "condition": "new",
+  "is_virtual": false,
   "is_parent": false,
   "parent_sku": null,
   "variation_attributes": {}
@@ -204,19 +283,28 @@ Magento CMS pages don't have per-store-view attributes. Translations are handled
 ### Field Structure
 
 - **Translatable** `{channel: {lang: value}}`: names, descriptions, links, attributes, categories, variation_attributes, titles, contents
-- **Shared** `{channel: value}`: brands, prices, availability_statuses, stock_quantities, images
-- **Flat**: identification_number, sku, channels, is_parent, parent_sku
+- **Shared** `{channel: value}`: brands, prices, availability_statuses, stock_quantities, min_order_quantities, max_order_quantities, images
+- **Flat**: identification_number, sku, channels, available_for_order, condition, is_virtual, is_parent, parent_sku
+
+The full product and variation payload also carries these ordering and classification fields (not present on the lightweight `product.availability` event):
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `max_order_quantities` | `{channel: int\|null}` | Per-channel maximum quantity the assistant will add to the cart. Sourced from the stock item's native **Maximum Qty Allowed in Shopping Cart** (`max_sale_qty`). `null` means no limit |
+| `available_for_order` | boolean | `true` when the product is enabled **and** visible (visibility is not "Not Visible Individually"). A product hidden from catalog and search is flagged not-orderable, so the chat can describe it but won't add it to the cart |
+| `condition` | string \| null | `"new"`, `"used"`, or `"refurbished"`, read from an optional `condition` product attribute if the merchant has one. Magento has no core condition concept, so this is `null` when the attribute is absent |
+| `is_virtual` | boolean | `true` for virtual and downloadable product types (digital goods with no shipping) |
 
 ### B2B Pricing & Public-Catalog Scope
 
 The chat assistant talks to public shoppers (the guest customer group). Sync therefore exposes **only public catalog data**:
 
-- **Base prices** (`current_price`, `regular_price`) are the storefront/guest prices for the emulated store view — Adobe Commerce B2B customer-specific pricing stays behind login.
+- **Base prices** (`current_price`, `regular_price`) are the storefront/guest prices for the emulated store view. Adobe Commerce B2B customer-specific pricing stays behind login.
 - **Tier prices** are filtered on two dimensions before they leave Magento:
-  1. **Customer group** — only tiers configured for **all customer groups** (Magento's `CUST_GROUP_ALL = 32000`, the public tier) are included. Wholesale, VIP, or any other group-bound tier is dropped.
-  2. **Website scope** — only tiers scoped to the emulated store's website (or marked "All Websites" / `website_id = 0`) are included. Tiers configured for another website in a multi-website install are dropped.
+  1. **Customer group**: only tiers configured for **all customer groups** (Magento's `CUST_GROUP_ALL = 32000`, the public tier) are included. Wholesale, VIP, or any other group-bound tier is dropped.
+  2. **Website scope**: only tiers scoped to the emulated store's website (or marked "All Websites" / `website_id = 0`) are included. Tiers configured for another website in a multi-website install are dropped.
 
-Shared Catalogs are not currently auto-detected — if you use Adobe Commerce B2B Shared Catalogs to gate product visibility per customer group, the sync collection still uses the default catalog. Products that should be hidden from the public catalog must be set to **Not Visible Individually** (or unassigned from the public website) so they're skipped by the visibility filter (`'visibility' => ['neq' => Visibility::VISIBILITY_NOT_VISIBLE]`).
+Shared Catalogs are not currently auto-detected. If you use Adobe Commerce B2B Shared Catalogs to gate product visibility per customer group, the sync collection still uses the default catalog. Products that should be hidden from the public catalog must be set to **Not Visible Individually** (or unassigned from the public website) so they're skipped by the visibility filter (`'visibility' => ['neq' => Visibility::VISIBILITY_NOT_VISIBLE]`).
 
 ## Cart Operations API
 
@@ -315,7 +403,7 @@ The `X-Emporiqa-Signature` header contains an HMAC-SHA256 signature of the reque
 
 ### Email Verification
 
-Email verification is always required — the customer's email must match the order's billing email before any data is returned. If they don't match, a 404 is returned to avoid leaking order existence.
+Email verification is always required. The customer's email must match the order's billing email before any data is returned. If they don't match, a 404 is returned to avoid leaking order existence.
 
 ### Setup in Emporiqa
 
@@ -329,8 +417,8 @@ https://your-store.com/rest/V1/emporiqa/order/tracking
 
 The chat widget is embedded automatically on all frontend pages for enabled store views. It loads two scripts:
 
-1. **emporiqa-widget-loader.js** — reads the signed user token from Magento's customer-data section (automatically refreshed on login/logout), then injects the embed script
-2. **emporiqa-cart.js** — provides `window.EmporiqaCartHandler` for in-chat cart operations
+1. **emporiqa-widget-loader.js**: reads the signed user token from Magento's customer-data section (automatically refreshed on login/logout), then injects the embed script
+2. **emporiqa-cart.js**: provides `window.EmporiqaCartHandler` for in-chat cart operations
 
 Widget parameters (set automatically):
 
@@ -369,10 +457,10 @@ All webhook events use the consolidated format: one event per entity with transl
 
 ### Visual Search Not Returning Matches
 
-1. Confirm the uploaded image is JPEG, PNG, WebP, or GIF — other formats are rejected at upload
+1. Confirm the uploaded image is JPEG, PNG, WebP, or GIF. Other formats are rejected at upload
 2. Max upload size is 5 MB; larger files are rejected
 3. Check the browser console for upload errors (CORS, network)
-4. If matches are weak, verify your products actually sync with images — the chatbot describes the photo and searches by that description, so catalog image coverage and descriptive product names matter
+4. If matches are weak, verify your products sync with images. The chatbot describes the photo and searches by that description, so catalog image coverage and descriptive product names matter
 
 ### Widget Not Appearing
 
@@ -404,7 +492,9 @@ bin/magento cache:flush
 
 ## Pricing
 
-The module is free. Emporiqa is pay-as-you-go: $0.25 per conversation, no monthly base fee. New accounts get $25 of signup credit (around 100 free conversations) auto-applied at signup, with no card required. Monthly spend is capped at $59 by default; the cap is adjustable in the dashboard. Credit doesn't expire while the store is active. Full plan details at [emporiqa.com/pricing/](https://emporiqa.com/pricing/).
+The module is free. Emporiqa is Pay-as-you-go: $0/month base + $0.25/conversation. New accounts get $25 of signup credit (about 100 conversations on us), no card required at signup. After the credit, the monthly cap defaults to $59 and is customer-adjustable from the billing dashboard. Enterprise option for catalogs over 30,000 products. Full pricing at [emporiqa.com/pricing/](https://emporiqa.com/pricing/).
+
+Emporiqa also works with WooCommerce, PrestaShop, Drupal Commerce, Sylius, Shopware, and any store via webhook API. One Emporiqa account and dashboard runs across all of them.
 
 ## Support
 
@@ -414,4 +504,4 @@ The module is free. Emporiqa is pay-as-you-go: $0.25 per conversation, no monthl
 
 ## License
 
-MIT — see [LICENSE](LICENSE.txt) for details.
+MIT. See [LICENSE](LICENSE.txt) for details.

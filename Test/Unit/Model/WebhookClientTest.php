@@ -292,4 +292,56 @@ class WebhookClientTest extends TestCase
         $this->assertFalse($result['success']);
         $this->assertStringContainsString('not configured', $result['error']);
     }
+
+    public function testGetLastErrorReturnsFriendlyMessageFromJsonBody(): void
+    {
+        $this->curl->method('getStatus')->willReturn(401);
+        $this->curl->method('getBody')->willReturn('{"error":"Invalid signature","hint":"check your secret"}');
+
+        $events = [['type' => 'product.updated', 'data' => ['identification_number' => 'product-1']]];
+        $this->assertFalse($this->webhookClient->sendBatchEvents($events));
+
+        $reason = $this->webhookClient->getLastError();
+        $this->assertNotNull($reason);
+        $this->assertStringContainsString('HTTP 401', $reason);
+        $this->assertStringContainsString('Invalid signature', $reason);
+        $this->assertStringContainsString('check your secret', $reason);
+    }
+
+    public function testGetLastErrorIsClearedOnSuccess(): void
+    {
+        // First call fails, populates lastError.
+        $this->curl->method('getStatus')->willReturnOnConsecutiveCalls(500, 200);
+        $this->curl->method('getBody')->willReturn('{"detail":"DB exploded"}');
+
+        $events = [['type' => 'product.updated', 'data' => []]];
+        $this->assertFalse($this->webhookClient->sendBatchEvents($events));
+        $this->assertNotNull($this->webhookClient->getLastError());
+
+        // Second call succeeds, lastError must reset to null.
+        $this->assertTrue($this->webhookClient->sendBatchEvents($events));
+        $this->assertNull($this->webhookClient->getLastError());
+    }
+
+    public function testGetLastErrorHandlesNonJsonResponseBody(): void
+    {
+        // Reverse proxy / WAF often returns plain HTML on 502s — make sure
+        // we don't choke and still produce something the operator can read.
+        $this->curl->method('getStatus')->willReturn(502);
+        $this->curl->method('getBody')->willReturn('<html><body>Bad Gateway</body></html>');
+
+        $events = [['type' => 'product.updated', 'data' => []]];
+        $this->assertFalse($this->webhookClient->sendBatchEvents($events));
+
+        $reason = $this->webhookClient->getLastError();
+        $this->assertStringContainsString('HTTP 502', $reason);
+        $this->assertStringContainsString('Bad Gateway', $reason);
+    }
+
+    public function testBuildFriendlyErrorExtractsErrorsArrayFirstItem(): void
+    {
+        $msg = $this->webhookClient->buildFriendlyError(400, '{"errors":["sku is required","price must be positive"]}');
+        $this->assertStringContainsString('HTTP 400', $msg);
+        $this->assertStringContainsString('sku is required', $msg);
+    }
 }

@@ -86,9 +86,15 @@ class SyncProductsCommand extends Command
             if ($sessionId) {
                 $output->writeln(sprintf('Started sync session: %s', $sessionId));
             } else {
-                $output->writeln('<comment>Failed to start sync session, continuing without session</comment>');
+                $reason = $this->webhookClient->getLastError();
+                $output->writeln(sprintf(
+                    '<comment>Failed to start sync session%s — continuing without session</comment>',
+                    $reason ? ': ' . $reason : ''
+                ));
             }
         }
+
+        $lastWebhookError = null;
 
         $pageSize = 200;
         $totalPages = (int) ceil($totalCount / $pageSize);
@@ -139,6 +145,13 @@ class SyncProductsCommand extends Command
                             $successCount += count($eventsBatch);
                         } else {
                             $errorCount += count($eventsBatch);
+                            $lastWebhookError = $this->webhookClient->getLastError() ?? $lastWebhookError;
+                            $output->writeln('');
+                            $output->writeln(sprintf(
+                                '<error>Batch failed (%d events): %s</error>',
+                                count($eventsBatch),
+                                $lastWebhookError ?? 'unknown error'
+                            ));
                         }
                     } else {
                         $successCount += count($eventsBatch);
@@ -158,6 +171,13 @@ class SyncProductsCommand extends Command
                     $successCount += count($eventsBatch);
                 } else {
                     $errorCount += count($eventsBatch);
+                    $lastWebhookError = $this->webhookClient->getLastError() ?? $lastWebhookError;
+                    $output->writeln('');
+                    $output->writeln(sprintf(
+                        '<error>Final batch failed (%d events): %s</error>',
+                        count($eventsBatch),
+                        $lastWebhookError ?? 'unknown error'
+                    ));
                 }
             } else {
                 $successCount += count($eventsBatch);
@@ -167,12 +187,19 @@ class SyncProductsCommand extends Command
         $progressBar->finish();
         $output->writeln('');
         $output->writeln(sprintf('%d events sent, %d errors', $successCount, $errorCount));
+        if ($lastWebhookError !== null) {
+            $output->writeln(sprintf('<comment>Last webhook error: %s</comment>', $lastWebhookError));
+        }
 
         if ($sessionId && !$dryRun) {
             if ($this->webhookClient->completeSyncSession($sessionId, 'products')) {
                 $output->writeln(sprintf('Completed sync session: %s', $sessionId));
             } else {
-                $output->writeln('<comment>Failed to complete sync session</comment>');
+                $reason = $this->webhookClient->getLastError();
+                $output->writeln(sprintf(
+                    '<comment>Failed to complete sync session%s</comment>',
+                    $reason ? ': ' . $reason : ''
+                ));
             }
         }
 

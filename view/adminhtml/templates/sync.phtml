@@ -15,13 +15,130 @@ $productCount = $block->getProductCount();
 $pageCount = $block->getPageCount();
 $syncProductsEnabled = $block->isSyncProductsEnabled();
 $syncPagesEnabled = $block->isSyncPagesEnabled();
+$justConnected = (int) $block->getRequest()->getParam('emporiqa_connected') === 1;
+$queueStatus = $block->getStuckQueueStatus();
+$connectUrl = $block->getConnectUrl();
+$welcomeSaveUrl = $block->getWelcomeSaveUrl();
+$lastConnectError = $block->getLastConnectError();
+$storeViewOptions = $block->getStoreViewOptions();
+$brandAttributeOptions = $block->getBrandAttributeOptions();
+$selectedStoreViews = $block->getSelectedStoreViewIds();
+$selectedBrand = $block->getSelectedBrandAttribute();
 ?>
 <div class="emporiqa-sync-dashboard">
 
     <?php if (!$isConfigured): ?>
-    <div class="emporiqa-warning-banner">
-        Store ID or Connection Secret is missing.
-        <a href="<?= $escaper->escapeUrl($configUrl) ?>">Go to Configuration</a> to complete the setup.
+    <div class="emporiqa-welcome">
+        <div class="emporiqa-welcome-hero">
+            <h1><?= $escaper->escapeHtml(__('Welcome to Emporiqa')) ?></h1>
+            <p class="emporiqa-welcome-sub">
+                <?= $escaper->escapeHtml(__('An online salesperson for your Magento store that reads your catalog and answers shoppers in their language. Two quick choices, then click Connect.')) ?>
+            </p>
+
+            <form action="<?= $escaper->escapeUrl($welcomeSaveUrl) ?>" method="post" class="emporiqa-welcome-form">
+                <input name="form_key" type="hidden" value="<?= $escaper->escapeHtmlAttr($block->getFormKey()) ?>"/>
+
+                <fieldset class="emporiqa-welcome-field">
+                    <label for="emporiqa-welcome-stores">
+                        <strong><?= $escaper->escapeHtml(__('Store views to sync')) ?></strong>
+                        <span class="emporiqa-welcome-hint">
+                            <?= $escaper->escapeHtml(__('The chat widget appears on the views you pick, in each view\'s language. Hold Ctrl/Cmd to select multiple.')) ?>
+                        </span>
+                    </label>
+                    <select id="emporiqa-welcome-stores"
+                            name="enabled_store_views[]"
+                            multiple
+                            size="<?= (int) max(4, min(8, count($storeViewOptions))) ?>"
+                            class="emporiqa-welcome-select emporiqa-welcome-select--multi">
+                        <?php foreach ($storeViewOptions as $opt): ?>
+                            <option value="<?= $escaper->escapeHtmlAttr((string) $opt['value']) ?>"
+                                <?php if (in_array((int) $opt['value'], $selectedStoreViews, true)): ?>selected<?php endif; ?>>
+                                <?= $escaper->escapeHtml((string) $opt['label']) ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </fieldset>
+
+                <fieldset class="emporiqa-welcome-field">
+                    <label for="emporiqa-welcome-brand">
+                        <strong><?= $escaper->escapeHtml(__('Brand attribute')) ?></strong>
+                        <span class="emporiqa-welcome-hint">
+                            <?= $escaper->escapeHtml(__('Pick the product attribute that holds the brand or manufacturer. The chat assistant uses it for "a Bosch dishwasher" type queries. Leave on None if your catalog has no brand concept.')) ?>
+                        </span>
+                    </label>
+                    <select id="emporiqa-welcome-brand"
+                            name="brand_attribute"
+                            class="emporiqa-welcome-select">
+                        <?php foreach ($brandAttributeOptions as $opt): ?>
+                            <option value="<?= $escaper->escapeHtmlAttr((string) $opt['value']) ?>"
+                                <?php if ((string) $opt['value'] === $selectedBrand): ?>selected<?php endif; ?>>
+                                <?= $escaper->escapeHtml((string) $opt['label']) ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </fieldset>
+
+                <div class="emporiqa-welcome-next">
+                    <p class="emporiqa-welcome-next-title">
+                        <?= $escaper->escapeHtml(__('Click Connect to finish setup:')) ?>
+                    </p>
+                    <ol class="emporiqa-welcome-steps emporiqa-welcome-steps--compact">
+                        <li><span class="emporiqa-step-num">1</span><span><?= $escaper->escapeHtml(__('We open emporiqa.com in this tab.')) ?></span></li>
+                        <li><span class="emporiqa-step-num">2</span><span><?= $escaper->escapeHtml(__('Sign in or sign up free ($25 credit, no card).')) ?></span></li>
+                        <li><span class="emporiqa-step-num">3</span><span><?= $escaper->escapeHtml(__('Pick the Emporiqa store, return here, sync starts.')) ?></span></li>
+                    </ol>
+
+                    <button type="submit" class="action-primary scalable emporiqa-welcome-cta">
+                        <span><?= $escaper->escapeHtml(__('Connect to Emporiqa')) ?></span>
+                    </button>
+                </div>
+            </form>
+
+            <?php if ($lastConnectError !== ''): ?>
+                <p class="emporiqa-welcome-error">
+                    <?= $escaper->escapeHtml(__('Last attempt failed:')) ?>
+                    <?= $escaper->escapeHtml($lastConnectError) ?>
+                </p>
+            <?php endif; ?>
+
+            <p class="emporiqa-welcome-manual">
+                <?= $escaper->escapeHtml(__('On HTTP, behind a proxy that blocks the redirect, or just prefer to paste credentials?')) ?>
+                <a href="<?= $escaper->escapeUrl($configUrl) ?>"><?= $escaper->escapeHtml(__('Enter Store ID and Connection Secret manually.')) ?></a>
+            </p>
+        </div>
+    </div>
+    <?php else: ?>
+
+    <?php if ($justConnected): ?>
+    <div class="emporiqa-welcome-card">
+        <h2><?= $escaper->escapeHtml(__('Connected. Ready to send your catalog.')) ?></h2>
+        <p>
+            <?= $escaper->escapeHtml(__('Your Magento store is now linked to Emporiqa. Click below to send your products and CMS pages. You can leave this page open or come back later, the sync continues in the background.')) ?>
+        </p>
+        <button id="emporiqa-welcome-sync-btn" class="action-primary scalable" type="button"
+                <?php if (!$syncProductsEnabled && !$syncPagesEnabled): ?> disabled<?php endif; ?>>
+            <span><?= $escaper->escapeHtml(__('Send my catalog')) ?></span>
+        </button>
+    </div>
+    <?php endif; ?>
+
+    <?php if ($queueStatus['count'] > 0): ?>
+    <div class="emporiqa-warning-banner emporiqa-queue-warning">
+        <strong><?= $escaper->escapeHtml(__('Webhook consumer may not be running.')) ?></strong>
+        <p>
+            <?= $escaper->escapeHtml(__(
+                '%1 message(s) queued for Emporiqa%2 have not been processed.',
+                (int) $queueStatus['count'],
+                $queueStatus['oldest_minutes'] !== null
+                    ? ' (oldest: ' . (int) $queueStatus['oldest_minutes'] . ' min ago)'
+                    : ''
+            )) ?>
+            <?= $escaper->escapeHtml(__('Run')) ?>
+            <code>bin/magento cron:status</code>
+            <?= $escaper->escapeHtml(__('to check that Magento cron is healthy, or start the consumer directly with')) ?>
+            <code>bin/magento queue:consumers:start emporiqa.webhook.consumer</code>.
+            <?= $escaper->escapeHtml(__('You can also click "Sync Products" / "Sync Pages" below to push the catalog now.')) ?>
+        </p>
     </div>
     <?php endif; ?>
 
@@ -106,6 +223,8 @@ bin/magento emporiqa:sync:all         # Sync products and pages
 bin/magento emporiqa:test-connection  # Test webhook connection</pre>
         </div>
     </div>
+
+    <?php endif; ?>
 </div>
 
 <script>
@@ -113,6 +232,8 @@ require(['jquery'], function ($) {
     var testUrl = '<?= $escaper->escapeJs($testUrl) ?>';
     var syncUrl = '<?= $escaper->escapeJs($syncUrl) ?>';
     var enabledStoreViews = <?= /* @noEscape */ $enabledStoreViews ?>;
+    var syncProductsEnabled = <?= $syncProductsEnabled ? 'true' : 'false' ?>;
+    var syncPagesEnabled = <?= $syncPagesEnabled ? 'true' : 'false' ?>;
 
     function log(msg, type) {
         var cls = type === 'error' ? 'emporiqa-log-error' : (type === 'success' ? 'emporiqa-log-success' : '');
@@ -132,60 +253,16 @@ require(['jquery'], function ($) {
         return $('<span>').text(value || '').html();
     }
 
-    function renderDryRunResult(data) {
-        var html = '';
-        var dryRun = data.dry_run || {};
-        var events = dryRun.events || [];
-        var hasWarnings = false;
-
-        if (data.product_used) {
-            html += '<div class="emporiqa-dry-run-product">Tested with: <strong>' +
-                esc(data.product_used.name) + '</strong> (SKU: ' +
-                esc(data.product_used.sku) + ', ' + esc(data.product_used.type) + ')</div>';
-        }
-
-        html += '<div class="emporiqa-dry-run-summary">Signature: <strong>' +
-            esc(dryRun.signature || 'n/a') + '</strong> · Events validated: <strong>' +
-            esc(String(dryRun.events_validated || data.events_sent || 0)) + '</strong></div>';
-
+    function collectDryRunWarnings(data) {
+        var warnings = [];
+        var events = (data.dry_run && data.dry_run.events) || [];
         for (var i = 0; i < events.length; i++) {
-            var ev = events[i];
-            var validClass = ev.valid ? 'emporiqa-success' : 'emporiqa-error';
-            var validLabel = ev.valid ? 'valid' : 'invalid';
-
-            html += '<div class="emporiqa-dry-run-event">';
-            html += '<div><strong>' + esc(ev.type) + '</strong> ' +
-                esc(ev.identification_number) + ' (SKU: ' + esc(ev.sku) + ') — ' +
-                '<span class="' + validClass + '">' + validLabel + '</span></div>';
-
-            if (ev.languages_detected && ev.languages_detected.length) {
-                html += '<div>Languages: ' + esc(ev.languages_detected.join(', ')) + '</div>';
+            var evWarnings = events[i].warnings || [];
+            for (var w = 0; w < evWarnings.length; w++) {
+                warnings.push(evWarnings[w]);
             }
-            if (ev.channels_detected && ev.channels_detected.length) {
-                html += '<div>Channels: ' + esc(ev.channels_detected.map(function(c) { return c === '' ? '(default)' : c; }).join(', ')) + '</div>';
-            }
-
-            if (ev.fields) {
-                var fieldHtml = [];
-                for (var field in ev.fields) {
-                    var cls = ev.fields[field] ? 'emporiqa-field-ok' : 'emporiqa-field-fail';
-                    var icon = ev.fields[field] ? '✓' : '✗';
-                    fieldHtml.push('<span class="' + cls + '">' + icon + ' ' + esc(field) + '</span>');
-                }
-                html += '<div class="emporiqa-dry-run-fields">' + fieldHtml.join(' ') + '</div>';
-            }
-
-            if (ev.warnings && ev.warnings.length) {
-                hasWarnings = true;
-                for (var w = 0; w < ev.warnings.length; w++) {
-                    html += '<div class="emporiqa-dry-run-warning">⚠ ' + esc(ev.warnings[w]) + '</div>';
-                }
-            }
-
-            html += '</div>';
         }
-
-        return { html: html, hasWarnings: hasWarnings };
+        return warnings;
     }
 
     function releaseLock(entity) {
@@ -197,12 +274,14 @@ require(['jquery'], function ($) {
         });
     }
 
-    // Test Connection — dry run with real product
+    // Test Connection — same shape as PS and WP: one-line success or
+    // one-line failure with the friendly reason. Warnings (if any) appear
+    // as a compact list below; no per-field validation table.
     $('#emporiqa-test-btn').on('click', function () {
         var $btn = $(this);
         var $result = $('#emporiqa-test-result');
         $btn.prop('disabled', true);
-        log('Running dry run test with real product...');
+        log('Testing connection...');
 
         $.ajax({
             url: testUrl,
@@ -211,27 +290,23 @@ require(['jquery'], function ($) {
             dataType: 'json',
             success: function (data) {
                 if (data.success && data.dry_run) {
-                    var rendered = renderDryRunResult(data);
-                    var statusClass = rendered.hasWarnings ? 'emporiqa-warning' : '';
-                    var statusLabel = rendered.hasWarnings
-                        ? '<span class="emporiqa-warn-label">Connected with warnings</span>'
-                        : '<span class="emporiqa-success">Connected — all fields valid</span>';
-
-                    log('Dry run successful! ' + (data.events_sent || 0) + ' event(s) validated' +
-                        (rendered.hasWarnings ? ' (with warnings)' : ''), 'success');
-                    $result.show().html(statusLabel + '<div class="emporiqa-dry-run-detail ' + statusClass + '">' + rendered.html + '</div>');
+                    var warnings = collectDryRunWarnings(data);
+                    var html = '<span class="emporiqa-success">✓ Connected</span>';
+                    if (warnings.length) {
+                        var items = warnings.map(function (w) { return '<li>' + esc(w) + '</li>'; }).join('');
+                        html += '<ul class="emporiqa-test-warnings">' + items + '</ul>';
+                    }
+                    $result.show().html(html);
+                    log('Connected to Emporiqa' + (warnings.length ? ' (with ' + warnings.length + ' warning(s))' : ''), 'success');
                 } else {
                     var errorDetail = data.error || ('Status ' + (data.status_code || 'unknown'));
-                    log('Dry run failed: ' + errorDetail, 'error');
-                    $result.show().html('<span class="emporiqa-error">Failed: ' +
-                        $('<span>').text(errorDetail).html() + '</span>' +
-                        (data.dry_run ? '<pre class="emporiqa-test-detail">' +
-                        $('<span>').text(JSON.stringify(data.dry_run, null, 2)).html() + '</pre>' : ''));
+                    log('Connection failed: ' + errorDetail, 'error');
+                    $result.show().html('<span class="emporiqa-error">Connection failed: ' + esc(errorDetail) + '</span>');
                 }
             },
             error: function (xhr) {
-                log('Dry run request error: ' + xhr.status + ' ' + xhr.statusText, 'error');
-                $result.show().html('<span class="emporiqa-error">Error: ' + xhr.status + ' ' + $('<span>').text(xhr.statusText).html() + '</span>');
+                log('Connection request error: ' + xhr.status + ' ' + xhr.statusText, 'error');
+                $result.show().html('<span class="emporiqa-error">Request error: ' + xhr.status + ' ' + esc(xhr.statusText) + '</span>');
             },
             complete: function () {
                 $btn.prop('disabled', false);
@@ -241,12 +316,23 @@ require(['jquery'], function ($) {
 
     /**
      * Sync products — single session (consolidated format, no per-store-view loop).
+     *
+     * @param onComplete Optional callback fired after the session finishes
+     *                   (success, failure, or partial failure). Used by the
+     *                   welcome "Send my catalog" button to chain page sync.
      */
-    function syncProducts() {
+    function syncProducts(onComplete) {
         var $btn = $('#emporiqa-sync-products-btn');
         $btn.prop('disabled', true);
         updateProgress('products', 0);
         log('Starting product sync...');
+
+        function finish() {
+            $btn.prop('disabled', false);
+            if (typeof onComplete === 'function') {
+                onComplete();
+            }
+        }
 
         // Single init — no store_view_id needed for products
         $.ajax({
@@ -257,7 +343,7 @@ require(['jquery'], function ($) {
             success: function (initData) {
                 if (!initData.success) {
                     log('Init failed: ' + (initData.error || 'Unknown error'), 'error');
-                    $btn.prop('disabled', false);
+                    finish();
                     return;
                 }
 
@@ -277,12 +363,17 @@ require(['jquery'], function ($) {
                             type: 'POST',
                             data: { step: 'complete', entity: 'products', session_id: sessionId, form_key: FORM_KEY },
                             dataType: 'json',
-                            success: function () {
-                                updateProgress('products', 100);
-                                log('Product sync completed! (' + totalSent + ' events sent). Products will be processed and available in Emporiqa within a few minutes — check progress at https://emporiqa.com/platform/products/', 'success');
+                            success: function (completeData) {
+                                if (completeData && completeData.success === false) {
+                                    var reason = completeData.error ? ': ' + completeData.error : '';
+                                    log('Failed to complete sync session' + reason, 'error');
+                                } else {
+                                    updateProgress('products', 100);
+                                    log('Product sync completed! (' + totalSent + ' events sent). Products will be processed and available in Emporiqa within a few minutes — check progress at https://emporiqa.com/platform/products/', 'success');
+                                }
                             },
                             complete: function () {
-                                $btn.prop('disabled', false);
+                                finish();
                             }
                         });
                         return;
@@ -301,7 +392,8 @@ require(['jquery'], function ($) {
                         dataType: 'json',
                         success: function (batchData) {
                             if (!batchData.success) {
-                                log('Batch error at offset ' + offset, 'error');
+                                var reason = batchData.error ? ': ' + batchData.error : '';
+                                log('Batch error at offset ' + offset + reason, 'error');
                             }
                             var sent = batchData.events_sent || 0;
                             totalSent += sent;
@@ -315,7 +407,7 @@ require(['jquery'], function ($) {
                         error: function (xhr) {
                             log('Batch request failed: ' + xhr.statusText, 'error');
                             releaseLock('products');
-                            $btn.prop('disabled', false);
+                            finish();
                         }
                     });
                 }
@@ -324,7 +416,7 @@ require(['jquery'], function ($) {
             },
             error: function (xhr) {
                 log('Init request failed: ' + xhr.statusText, 'error');
-                $btn.prop('disabled', false);
+                finish();
             }
         });
     }
@@ -365,7 +457,12 @@ require(['jquery'], function ($) {
                             type: 'POST',
                             data: { step: 'complete', entity: 'pages', session_id: sessionId, form_key: FORM_KEY },
                             dataType: 'json',
-                            success: function () {
+                            success: function (completeData) {
+                                if (completeData && completeData.success === false) {
+                                    var reason = completeData.error ? ': ' + completeData.error : '';
+                                    log('Failed to complete sync session' + reason, 'error');
+                                    return;
+                                }
                                 updateProgress('pages', 100);
                                 log('Page sync completed! (' + totalSent + ' events sent). Pages will be processed and available in Emporiqa within a few minutes — check progress at https://emporiqa.com/platform/pages/', 'success');
                             },
@@ -389,7 +486,8 @@ require(['jquery'], function ($) {
                         dataType: 'json',
                         success: function (batchData) {
                             if (!batchData.success) {
-                                log('Batch error at offset ' + offset, 'error');
+                                var reason = batchData.error ? ': ' + batchData.error : '';
+                                log('Batch error at offset ' + offset + reason, 'error');
                             }
                             var sent = batchData.events_sent || 0;
                             totalSent += sent;
@@ -419,5 +517,28 @@ require(['jquery'], function ($) {
 
     $('#emporiqa-sync-products-btn').on('click', function () { syncProducts(); });
     $('#emporiqa-sync-pages-btn').on('click', function () { syncPages(); });
+
+    // Welcome card (post-connect): "Send my catalog" runs the full catalog —
+    // products first, then CMS pages — to match the button label. Skips
+    // either step if the corresponding sync toggle is disabled in Config.
+    $('#emporiqa-welcome-sync-btn').on('click', function () {
+        $(this).prop('disabled', true);
+        var $target = $('#emporiqa-sync-products-btn');
+        if ($target.length) {
+            $('html, body').animate({ scrollTop: $target.offset().top - 80 }, 250);
+        }
+
+        function runPages() {
+            if (syncPagesEnabled) {
+                syncPages();
+            }
+        }
+
+        if (syncProductsEnabled) {
+            syncProducts(runPages);
+        } else {
+            runPages();
+        }
+    });
 });
 </script>

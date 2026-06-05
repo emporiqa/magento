@@ -85,15 +85,18 @@ class OrderStockSyncObserverTest extends TestCase
         $this->observer->execute($this->createShipmentObserver([3]));
     }
 
-    public function testIncludesConfigurableChildItems(): void
+    public function testSyncsOnlyChildVariationNotParentForConfigurable(): void
     {
         $this->config->method('isEnabled')->willReturn(true);
         $this->config->method('isSyncProductsEnabled')->willReturn(true);
 
-        // Parent (configurable) ID=100 with child simple ID=101
+        // Configurable parent ID=100 with ordered child simple ID=101.
+        // Only the bought variation (101) changed stock — the parent must NOT
+        // be synced, or it would fan out to a parent event + every sibling
+        // variation when just one variant moved.
         $this->stockSyncService->expects($this->once())
             ->method('deferSyncByProductIds')
-            ->with([100, 101]);
+            ->with([101]);
 
         $this->observer->execute($this->createOrderObserverWithChild(100, 101));
     }

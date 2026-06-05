@@ -1,0 +1,56 @@
+<?php
+/**
+ * @var \Emporiqa\ChatAssistant\Block\Adminhtml\System\Config\ConnectButton $block
+ */
+$connectUrl = $block->getConnectUrl();
+$connected = $block->isConnected();
+$masked = $block->getStoreIdMasked();
+$lastError = $block->getLastError();
+?>
+<div class="emporiqa-connect-card">
+    <?php if ($connected): ?>
+        <div class="emporiqa-connect-state emporiqa-connect-state--connected">
+            <strong><?= $block->escapeHtml(__('Connected to Emporiqa')); ?></strong>
+            <?php if ($masked !== ''): ?>
+                <span class="emporiqa-connect-storeid">
+                    <?= $block->escapeHtml(__('Store ID:')); ?>
+                    <code><?= $block->escapeHtml($masked); ?></code>
+                </span>
+            <?php endif; ?>
+            <p class="emporiqa-connect-hint">
+                <?= $block->escapeHtml(__('Open the Dashboard to send your catalog. Click Reconnect to switch to a different Emporiqa store.')); ?>
+            </p>
+            <a href="<?= $block->escapeUrl($connectUrl); ?>" class="action-secondary emporiqa-connect-btn">
+                <span><?= $block->escapeHtml(__('Reconnect')); ?></span>
+            </a>
+        </div>
+    <?php else: ?>
+        <div class="emporiqa-connect-state emporiqa-connect-state--idle">
+            <strong class="emporiqa-connect-headline">
+                <?= $block->escapeHtml(__('Connect this store to Emporiqa')); ?>
+            </strong>
+            <ol class="emporiqa-connect-steps">
+                <li>
+                    <span class="emporiqa-step-num">1</span>
+                    <span><?= $block->escapeHtml(__('Click Connect — we open emporiqa.com in this tab.')) ?></span>
+                </li>
+                <li>
+                    <span class="emporiqa-step-num">2</span>
+                    <span><?= $block->escapeHtml(__('Sign in or sign up (free, $25 credit, no card).')) ?></span>
+                </li>
+                <li>
+                    <span class="emporiqa-step-num">3</span>
+                    <span><?= $block->escapeHtml(__('Pick the Emporiqa store to link. You return here with credentials saved.')) ?></span>
+                </li>
+            </ol>
+            <a href="<?= $block->escapeUrl($connectUrl); ?>" class="action-primary emporiqa-connect-btn">
+                <span><?= $block->escapeHtml(__('Connect to Emporiqa')); ?></span>
+            </a>
+            <?php if ($lastError !== ''): ?>
+                <p class="emporiqa-connect-error">
+                    <?= $block->escapeHtml(__('Last attempt:')); ?> <?= $block->escapeHtml($lastError); ?>
+                </p>
+            <?php endif; ?>
+        </div>
+    <?php endif; ?>
+</div>

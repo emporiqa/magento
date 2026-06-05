@@ -79,7 +79,7 @@ class PageFormatter
                     // Resolve {{block}}, {{widget}}, {{store}}, {{media}} directives
                     $rawContent = $storePage->getContent() ?? '';
                     $renderedContent = $this->filterProvider->getPageFilter()->filter($rawContent);
-                    $contents[$language] = strip_tags($renderedContent);
+                    $contents[$language] = $this->stripHtmlForText($renderedContent);
 
                     $store = $this->storeManager->getStore($storeId);
                     $baseUrl = rtrim($store->getBaseUrl(), '/');
@@ -136,5 +136,21 @@ class PageFormatter
                 'data' => ['identification_number' => 'page-' . $page->getId()],
             ],
         ];
+    }
+
+    /**
+     * Strip Magento-specific noise (`<style>` / `<script>` / `<noscript>` /
+     * HTML comments) from raw page HTML and forward the rest to Emporiqa
+     * as-is. Mirrors ProductFormatter — see the docblock there for the
+     * full rationale.
+     */
+    private function stripHtmlForText(string $html): string
+    {
+        if ($html === '') {
+            return '';
+        }
+        $cleaned = preg_replace('#<(style|script|noscript)\b[^>]*>.*?</\1>#is', '', $html);
+        $cleaned = preg_replace('#<!--.*?-->#s', '', (string) $cleaned);
+        return trim((string) $cleaned);
     }
 }

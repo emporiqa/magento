@@ -4,7 +4,6 @@
     <default>
         <emporiqa>
             <general>
-                <enabled>0</enabled>
                 <store_id/>
                 <webhook_secret backend_model="Magento\Config\Model\Config\Backend\Encrypted"/>
                 <enabled_store_views/>

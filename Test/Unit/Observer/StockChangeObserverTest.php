@@ -33,7 +33,7 @@ class StockChangeObserverTest extends TestCase
     public function testSkipsWhenDisabled(): void
     {
         $this->config->method('isEnabled')->willReturn(false);
-        $this->stockSyncService->expects($this->never())->method('syncByProductIds');
+        $this->stockSyncService->expects($this->never())->method('syncAvailabilityByProductIds');
 
         $this->observer->execute($this->createObserverWithStockItem(1));
     }
@@ -42,7 +42,7 @@ class StockChangeObserverTest extends TestCase
     {
         $this->config->method('isEnabled')->willReturn(true);
         $this->config->method('isSyncProductsEnabled')->willReturn(false);
-        $this->stockSyncService->expects($this->never())->method('syncByProductIds');
+        $this->stockSyncService->expects($this->never())->method('syncAvailabilityByProductIds');
 
         $this->observer->execute($this->createObserverWithStockItem(1));
     }
@@ -51,7 +51,7 @@ class StockChangeObserverTest extends TestCase
     {
         $this->config->method('isEnabled')->willReturn(true);
         $this->config->method('isSyncProductsEnabled')->willReturn(true);
-        $this->stockSyncService->expects($this->never())->method('syncByProductIds');
+        $this->stockSyncService->expects($this->never())->method('syncAvailabilityByProductIds');
 
         $this->observer->execute($this->createObserverWithStockItem(1, false, false));
     }
@@ -62,7 +62,7 @@ class StockChangeObserverTest extends TestCase
         $this->config->method('isSyncProductsEnabled')->willReturn(true);
 
         $this->stockSyncService->expects($this->once())
-            ->method('syncByProductIds')
+            ->method('syncAvailabilityByProductIds')
             ->with([42]);
 
         $this->observer->execute($this->createObserverWithStockItem(42, true, false));
@@ -74,7 +74,7 @@ class StockChangeObserverTest extends TestCase
         $this->config->method('isSyncProductsEnabled')->willReturn(true);
 
         $this->stockSyncService->expects($this->once())
-            ->method('syncByProductIds')
+            ->method('syncAvailabilityByProductIds')
             ->with([10]);
 
         $this->observer->execute($this->createObserverWithStockItem(10, false, true));

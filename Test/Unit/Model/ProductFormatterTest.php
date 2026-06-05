@@ -9,9 +9,12 @@ use Emporiqa\ChatAssistant\Model\ProductFormatter;
 use Magento\Catalog\Api\ProductRepositoryInterface;
 use Magento\Catalog\Helper\Data as TaxHelper;
 use Magento\Catalog\Model\Product;
+use Magento\Catalog\Model\Product\Attribute\Source\Status;
 use Magento\Catalog\Model\ResourceModel\Category\CollectionFactory;
 use Magento\CatalogInventory\Api\StockRegistryInterface;
 use Magento\CatalogInventory\Api\Data\StockItemInterface;
+use Magento\ConfigurableProduct\Model\Product\Type\Configurable;
+use Emporiqa\ChatAssistant\Model\Inventory\SalableQtyProxy;
 use Magento\Directory\Model\Currency;
 use Magento\Store\Model\Store;
 use Magento\Store\Model\App\Emulation;
@@ -31,6 +34,7 @@ class ProductFormatterTest extends TestCase
     private LoggerInterface&MockObject $logger;
     private ProductRepositoryInterface&MockObject $productRepository;
     private TaxHelper&MockObject $taxHelper;
+    private Configurable&MockObject $configurableType;
 
     protected function setUp(): void
     {
@@ -42,6 +46,11 @@ class ProductFormatterTest extends TestCase
         $this->logger = $this->createMock(LoggerInterface::class);
         $this->productRepository = $this->createMock(ProductRepositoryInterface::class);
         $this->taxHelper = $this->createMock(TaxHelper::class);
+        // Unstubbed getParentIdsByChild() returns null → treated as "not a
+        // configurable child" by the empty() guard in the formatter, so all
+        // existing simple/standalone tests are unaffected. Tests that need the
+        // child→parent redirect stub getParentIdsByChild themselves.
+        $this->configurableType = $this->createMock(Configurable::class);
 
         $this->config->method('getEnabledStoreViewIds')->willReturn([1]);
         $this->config->method('getLanguageCode')->willReturn('en-us');
@@ -74,6 +83,7 @@ class ProductFormatterTest extends TestCase
             $this->logger,
             $this->productRepository,
             $this->taxHelper,
+            $this->configurableType,
         );
     }
 
@@ -175,6 +185,7 @@ class ProductFormatterTest extends TestCase
             $this->logger,
             $this->productRepository,
             $this->taxHelper,
+            $this->configurableType,
         );
 
         $product = $this->createSimpleProduct(42, 'Test', 'SKU-42', 10.0, 10.0);
@@ -304,6 +315,7 @@ class ProductFormatterTest extends TestCase
             $this->logger,
             $this->productRepository,
             $this->taxHelper,
+            $this->configurableType,
         );
 
         $product = $this->createSimpleProduct(42, 'Multi-Currency', 'SKU-42', 100.0, 80.0);
@@ -365,6 +377,7 @@ class ProductFormatterTest extends TestCase
             $this->logger,
             $this->productRepository,
             $this->taxHelper,
+            $this->configurableType,
         );
 
         // Configurable parent whose getFinalPrice returns the display-currency
@@ -404,6 +417,7 @@ class ProductFormatterTest extends TestCase
             $this->logger,
             $this->productRepository,
             $this->taxHelper,
+            $this->configurableType,
         );
 
         $product = $this->createSimpleProduct(42, 'Test', 'SKU-42', 10.0, 10.0);
@@ -454,6 +468,157 @@ class ProductFormatterTest extends TestCase
         $this->assertEquals('backorder', $events[0]['data']['availability_statuses']['']);
     }
 
+    public function testManagedStockAvailabilityIgnoresStaleInStockFlagWhenSoldOut(): void
+    {
+        // Managed stock, sold out (qty 0, no backorders), but the denormalized
+        // is_in_stock flag still reads true — it can lag the quantity at the
+        // moment our stock observer fires mid-save. Availability must follow
+        // the quantity (out_of_stock), not the stale flag.
+        $product = $this->createSimpleProduct(43, 'Sold Out', 'SKU-43', 10.0, 10.0);
+        $this->productRepository->method('getById')->willReturn($product);
+
+        $stockItem = $this->createMock(StockItemInterface::class);
+        $stockItem->method('getIsInStock')->willReturn(true); // stale
+        $stockItem->method('getManageStock')->willReturn(true);
+        $stockItem->method('getQty')->willReturn(0);
+        $stockItem->method('getBackorders')->willReturn(0);
+        $this->stockRegistry->method('getStockItem')->willReturn($stockItem);
+
+        $events = $this->formatter->format($product);
+
+        $this->assertEquals('out_of_stock', $events[0]['data']['availability_statuses']['']);
+    }
+
+    public function testManagedStockAvailabilityIgnoresStaleInStockFlagWhenRestocked(): void
+    {
+        // Managed stock, restocked (qty 5), but is_in_stock still reads false
+        // (lags the quantity). Availability must follow the quantity (available).
+        $product = $this->createSimpleProduct(44, 'Restocked', 'SKU-44', 10.0, 10.0);
+        $this->productRepository->method('getById')->willReturn($product);
+
+        $stockItem = $this->createMock(StockItemInterface::class);
+        $stockItem->method('getIsInStock')->willReturn(false); // stale
+        $stockItem->method('getManageStock')->willReturn(true);
+        $stockItem->method('getQty')->willReturn(5);
+        $stockItem->method('getBackorders')->willReturn(0);
+        $this->stockRegistry->method('getStockItem')->willReturn($stockItem);
+
+        $events = $this->formatter->format($product);
+
+        $this->assertEquals('available', $events[0]['data']['availability_statuses']['']);
+    }
+
+    public function testMsiZeroSalableQtyUnmanagedStockIsAvailableWithNullQuantity(): void
+    {
+        // MSI reports a salable qty of 0, but the item is unmanaged
+        // (manage_stock=No) so it is sold as unlimited. It must be reported
+        // available with a null (unlimited) quantity, not out_of_stock — the
+        // chat must be able to sell it.
+        $product = $this->createSimpleProduct(50, 'Untracked', 'SKU-50', 10.0, 10.0);
+        $this->productRepository->method('getById')->willReturn($product);
+
+        $stockItem = $this->createMock(StockItemInterface::class);
+        $stockItem->method('getIsInStock')->willReturn(true);
+        $stockItem->method('getManageStock')->willReturn(false);
+        $stockItem->method('getBackorders')->willReturn(0);
+        $this->stockRegistry->method('getStockItem')->willReturn($stockItem);
+
+        $formatter = new ProductFormatter(
+            $this->config,
+            $this->storeManager,
+            $this->stockRegistry,
+            $this->emulation,
+            $this->categoryCollectionFactory,
+            $this->logger,
+            $this->productRepository,
+            $this->taxHelper,
+            $this->configurableType,
+            $this->createSalableQtyService([['qty' => 0]]),
+        );
+
+        $events = $formatter->format($product);
+
+        $this->assertEquals('available', $events[0]['data']['availability_statuses']['']);
+        $this->assertNull($events[0]['data']['stock_quantities']['']);
+    }
+
+    public function testMsiZeroSalableQtyBackordersEnabledIsBackorder(): void
+    {
+        // MSI reports a salable qty of 0, but the managed item has backorders
+        // enabled so it is still orderable. It must be reported as backorder
+        // (still sellable), not out_of_stock.
+        $product = $this->createSimpleProduct(51, 'Backorderable', 'SKU-51', 10.0, 10.0);
+        $this->productRepository->method('getById')->willReturn($product);
+
+        $stockItem = $this->createMock(StockItemInterface::class);
+        $stockItem->method('getIsInStock')->willReturn(true);
+        $stockItem->method('getManageStock')->willReturn(true);
+        $stockItem->method('getBackorders')->willReturn(1);
+        $this->stockRegistry->method('getStockItem')->willReturn($stockItem);
+
+        $formatter = new ProductFormatter(
+            $this->config,
+            $this->storeManager,
+            $this->stockRegistry,
+            $this->emulation,
+            $this->categoryCollectionFactory,
+            $this->logger,
+            $this->productRepository,
+            $this->taxHelper,
+            $this->configurableType,
+            $this->createSalableQtyService([['qty' => 0]]),
+        );
+
+        $events = $formatter->format($product);
+
+        $this->assertEquals('backorder', $events[0]['data']['availability_statuses']['']);
+        $this->assertEquals(0, $events[0]['data']['stock_quantities']['']);
+    }
+
+    public function testMsiZeroSalableQtyManagedNoBackordersIsOutOfStock(): void
+    {
+        // MSI reports a salable qty of 0 on a managed item with no backorders:
+        // genuinely out of stock.
+        $product = $this->createSimpleProduct(52, 'Sold Out', 'SKU-52', 10.0, 10.0);
+        $this->productRepository->method('getById')->willReturn($product);
+
+        $stockItem = $this->createMock(StockItemInterface::class);
+        $stockItem->method('getIsInStock')->willReturn(true);
+        $stockItem->method('getManageStock')->willReturn(true);
+        $stockItem->method('getBackorders')->willReturn(0);
+        $this->stockRegistry->method('getStockItem')->willReturn($stockItem);
+
+        $formatter = new ProductFormatter(
+            $this->config,
+            $this->storeManager,
+            $this->stockRegistry,
+            $this->emulation,
+            $this->categoryCollectionFactory,
+            $this->logger,
+            $this->productRepository,
+            $this->taxHelper,
+            $this->configurableType,
+            $this->createSalableQtyService([['qty' => 0]]),
+        );
+
+        $events = $formatter->format($product);
+
+        $this->assertEquals('out_of_stock', $events[0]['data']['availability_statuses']['']);
+    }
+
+    /**
+     * Minimal MSI GetSalableQuantityDataBySku stand-in: any object exposing an
+     * execute($sku) method satisfies the formatter's optional MSI dependency.
+     *
+     * @param array<int, array{qty: float|int}> $salableData
+     */
+    private function createSalableQtyService(array $salableData): SalableQtyProxy
+    {
+        $proxy = $this->createMock(SalableQtyProxy::class);
+        $proxy->method('execute')->willReturn($salableData);
+        return $proxy;
+    }
+
     public function testMultiChannelGrouping(): void
     {
         $config = $this->createMock(Config::class);
@@ -482,6 +647,7 @@ class ProductFormatterTest extends TestCase
             $this->logger,
             $this->productRepository,
             $this->taxHelper,
+            $this->configurableType,
         );
 
         $product = $this->createSimpleProduct(42, 'Test', 'SKU-42', 10.0, 10.0);
@@ -626,16 +792,30 @@ class ProductFormatterTest extends TestCase
         $parent->method('getTierPrices')->willReturn([]);
         $parent->method('getWebsiteIds')->willReturn(['1']);
 
-        $this->productRepository->method('getById')->willReturn($parent);
+        // Re-fetch by id must return the matching product. The formatter
+        // re-loads the parent and each child per store view; returning the
+        // parent for every id would look up child stock against the parent's
+        // id and make the per-child distinction impossible.
+        $this->productRepository->method('getById')->willReturnCallback(
+            function ($id) use ($parent, $child1, $child2) {
+                if ((int) $id === 101) {
+                    return $child1;
+                }
+                if ((int) $id === 102) {
+                    return $child2;
+                }
+                return $parent;
+            }
+        );
 
-        // Alternate stock status per child — use a counter to return different values
-        $callCount = 0;
+        // Stock keyed by product id (NOT a global call counter): getStockInfo,
+        // getMinOrderQty and getMaxOrderQty each call getStockItem, so a
+        // counter is consumed by min/max-qty lookups before a child's stock is
+        // ever read. Child 101 is in stock; everything else is out of stock.
         $this->stockRegistry->method('getStockItem')->willReturnCallback(
-            function () use (&$callCount) {
-                $callCount++;
+            function ($productId) {
+                $inStock = ((int) $productId === 101);
                 $stockItem = $this->createMock(StockItemInterface::class);
-                // First child in stock, second out of stock
-                $inStock = ($callCount === 1);
                 $stockItem->method('getIsInStock')->willReturn($inStock);
                 $stockItem->method('getManageStock')->willReturn(true);
                 $stockItem->method('getQty')->willReturn($inStock ? 10 : 0);
@@ -653,6 +833,219 @@ class ProductFormatterTest extends TestCase
             $parentEvent['data']['availability_statuses'][''],
             'Configurable parent should be available when at least one child is available'
         );
+    }
+
+    /**
+     * A configurable's child variations are always "Not Visible Individually"
+     * in Magento (shoppers buy them through the parent), but they ARE orderable
+     * via the parent. The variation payload must therefore report
+     * available_for_order = true, not false — otherwise Emporiqa treats every
+     * variation as un-purchasable and the whole product disappears from chat.
+     * Mirrors the WooCommerce/Sylius reference integrations.
+     */
+    public function testConfigurableVariationsAreAvailableForOrderEvenWhenNotVisible(): void
+    {
+        $notVisible = \Magento\Catalog\Model\Product\Visibility::VISIBILITY_NOT_VISIBLE;
+        $child1 = $this->createSimpleProduct(101, 'Child 1', 'SKU-C1', 50.0, 50.0, ['1'], [], $notVisible);
+        $child2 = $this->createSimpleProduct(102, 'Child 2', 'SKU-C2', 60.0, 60.0, ['1'], [], $notVisible);
+
+        $typeInstance = $this->getMockBuilder(\Magento\ConfigurableProduct\Model\Product\Type\Configurable::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['getUsedProducts', 'getConfigurableAttributesAsArray'])
+            ->getMock();
+        $typeInstance->method('getUsedProducts')->willReturn([$child1, $child2]);
+        $typeInstance->method('getConfigurableAttributesAsArray')->willReturn([
+            ['attribute_code' => 'size', 'label' => 'Size'],
+        ]);
+
+        $parent = $this->getMockBuilder(Product::class)
+            ->disableOriginalConstructor()
+            ->addMethods(['getDescription'])
+            ->onlyMethods([
+                'getId', 'getName', 'getSku', 'getPrice', 'getFinalPrice',
+                'getTypeId', 'getTypeInstance', 'getProductUrl', 'getStatus',
+                'isAvailable', 'getCategoryIds', 'getAttributeText', 'getAttributes',
+                'getMediaGalleryImages', 'setStoreId', 'getTierPrices', 'getWebsiteIds',
+                'getVisibility',
+            ])
+            ->getMock();
+        $parent->method('getId')->willReturn(42);
+        $parent->method('getName')->willReturn('Configurable Product');
+        $parent->method('getSku')->willReturn('SKU-CONFIG');
+        $parent->method('getPrice')->willReturn(50.0);
+        $parent->method('getFinalPrice')->willReturn(50.0);
+        $parent->method('getTypeId')->willReturn('configurable');
+        $parent->method('getTypeInstance')->willReturn($typeInstance);
+        $parent->method('getProductUrl')->willReturn('https://shop.test/product/SKU-CONFIG');
+        $parent->method('getDescription')->willReturn('Desc');
+        $parent->method('getStatus')->willReturn(1);
+        $parent->method('getVisibility')->willReturn(4);
+        $parent->method('isAvailable')->willReturn(true);
+        $parent->method('getCategoryIds')->willReturn([]);
+        $parent->method('getAttributeText')->willReturn(null);
+        $parent->method('getAttributes')->willReturn([]);
+        $parent->method('getMediaGalleryImages')->willReturn(null);
+        $parent->method('setStoreId')->willReturnSelf();
+        $parent->method('getTierPrices')->willReturn([]);
+        $parent->method('getWebsiteIds')->willReturn(['1']);
+
+        $this->productRepository->method('getById')->willReturnCallback(
+            function ($id) use ($parent, $child1, $child2) {
+                if ((int) $id === 101) {
+                    return $child1;
+                }
+                if ((int) $id === 102) {
+                    return $child2;
+                }
+                return $parent;
+            }
+        );
+
+        $this->stockRegistry->method('getStockItem')->willReturnCallback(
+            function () {
+                $stockItem = $this->createMock(StockItemInterface::class);
+                $stockItem->method('getIsInStock')->willReturn(true);
+                $stockItem->method('getManageStock')->willReturn(true);
+                $stockItem->method('getQty')->willReturn(10);
+                $stockItem->method('getBackorders')->willReturn(0);
+                return $stockItem;
+            }
+        );
+
+        $events = $this->formatter->format($parent);
+
+        $byId = [];
+        foreach ($events as $event) {
+            $byId[$event['data']['identification_number']] = $event['data'];
+        }
+
+        $this->assertTrue(
+            $byId['product-42']['available_for_order'],
+            'Visible configurable parent should be available_for_order'
+        );
+        $this->assertTrue(
+            $byId['variation-101']['available_for_order'],
+            'Not-visible-individually variation must still be available_for_order (orderable via parent)'
+        );
+        $this->assertTrue(
+            $byId['variation-102']['available_for_order'],
+            'Not-visible-individually variation must still be available_for_order (orderable via parent)'
+        );
+    }
+
+    /**
+     * Saving a configurable variation directly (e.g. editing its stock) must
+     * NOT emit a standalone product-{childId} record. The formatter redirects
+     * to the parent, so the child only ever surfaces as variation-{childId}
+     * under product-{parentId}. Guards the phantom not-orderable-product
+     * regression.
+     */
+    public function testConfigurableChildSavedDirectlyRedirectsToParent(): void
+    {
+        $notVisible = \Magento\Catalog\Model\Product\Visibility::VISIBILITY_NOT_VISIBLE;
+        $child1 = $this->createSimpleProduct(101, 'Child 1', 'SKU-C1', 50.0, 50.0, ['1'], [], $notVisible);
+        $child2 = $this->createSimpleProduct(102, 'Child 2', 'SKU-C2', 60.0, 60.0, ['1'], [], $notVisible);
+
+        $typeInstance = $this->getMockBuilder(Configurable::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['getUsedProducts', 'getConfigurableAttributesAsArray'])
+            ->getMock();
+        $typeInstance->method('getUsedProducts')->willReturn([$child1, $child2]);
+        $typeInstance->method('getConfigurableAttributesAsArray')->willReturn([
+            ['attribute_code' => 'size', 'label' => 'Size'],
+        ]);
+
+        $parent = $this->getMockBuilder(Product::class)
+            ->disableOriginalConstructor()
+            ->addMethods(['getDescription'])
+            ->onlyMethods([
+                'getId', 'getName', 'getSku', 'getPrice', 'getFinalPrice',
+                'getTypeId', 'getTypeInstance', 'getProductUrl', 'getStatus',
+                'isAvailable', 'getCategoryIds', 'getAttributeText', 'getAttributes',
+                'getMediaGalleryImages', 'setStoreId', 'getTierPrices', 'getWebsiteIds',
+                'getVisibility',
+            ])
+            ->getMock();
+        $parent->method('getId')->willReturn(42);
+        $parent->method('getName')->willReturn('Configurable Product');
+        $parent->method('getSku')->willReturn('SKU-CONFIG');
+        $parent->method('getPrice')->willReturn(50.0);
+        $parent->method('getFinalPrice')->willReturn(50.0);
+        $parent->method('getTypeId')->willReturn('configurable');
+        $parent->method('getTypeInstance')->willReturn($typeInstance);
+        $parent->method('getProductUrl')->willReturn('https://shop.test/product/SKU-CONFIG');
+        $parent->method('getDescription')->willReturn('Desc');
+        $parent->method('getStatus')->willReturn(1);
+        $parent->method('getVisibility')->willReturn(4);
+        $parent->method('isAvailable')->willReturn(true);
+        $parent->method('getCategoryIds')->willReturn([]);
+        $parent->method('getAttributeText')->willReturn(null);
+        $parent->method('getAttributes')->willReturn([]);
+        $parent->method('getMediaGalleryImages')->willReturn(null);
+        $parent->method('setStoreId')->willReturnSelf();
+        $parent->method('getTierPrices')->willReturn([]);
+        $parent->method('getWebsiteIds')->willReturn(['1']);
+
+        // Child 101 (the one we save) belongs to configurable parent 42.
+        $this->configurableType->method('getParentIdsByChild')
+            ->willReturnMap([[101, [42]], [102, [42]]]);
+
+        $this->productRepository->method('getById')->willReturnCallback(
+            function ($id) use ($parent, $child1, $child2) {
+                if ((int) $id === 101) {
+                    return $child1;
+                }
+                if ((int) $id === 102) {
+                    return $child2;
+                }
+                return $parent;
+            }
+        );
+        $this->stockRegistry->method('getStockItem')->willReturnCallback(
+            function () {
+                $stockItem = $this->createMock(StockItemInterface::class);
+                $stockItem->method('getIsInStock')->willReturn(true);
+                $stockItem->method('getManageStock')->willReturn(true);
+                $stockItem->method('getQty')->willReturn(10);
+                $stockItem->method('getBackorders')->willReturn(0);
+                return $stockItem;
+            }
+        );
+
+        // Save the CHILD directly — the formatter must produce the PARENT.
+        $events = $this->formatter->format($child1);
+
+        $ids = array_map(static fn ($e) => $e['data']['identification_number'], $events);
+        $this->assertNotContains('product-101', $ids, 'A variation must never be a standalone product-{id}');
+        $this->assertContains('product-42', $ids, 'Saving a variation re-syncs its parent product');
+        $this->assertContains('variation-101', $ids, 'The saved variation appears under its parent');
+        $this->assertContains('variation-102', $ids, 'Sibling variations are refreshed with the parent');
+    }
+
+    /**
+     * The lightweight availability event for a configurable variation must use
+     * variation-{id}, not product-{id} — otherwise a stock-only change on a
+     * variation creates/updates a phantom standalone availability record.
+     */
+    public function testFormatAvailabilityUsesVariationIdForConfigurableChild(): void
+    {
+        $notVisible = \Magento\Catalog\Model\Product\Visibility::VISIBILITY_NOT_VISIBLE;
+        $child = $this->createSimpleProduct(101, 'Child', 'SKU-C1', 50.0, 50.0, ['1'], [], $notVisible);
+
+        $this->configurableType->method('getParentIdsByChild')->willReturn([42]);
+
+        $stockItem = $this->createMock(StockItemInterface::class);
+        $stockItem->method('getIsInStock')->willReturn(true);
+        $stockItem->method('getManageStock')->willReturn(true);
+        $stockItem->method('getQty')->willReturn(7);
+        $this->stockRegistry->method('getStockItem')->willReturn($stockItem);
+
+        $events = $this->formatter->formatAvailability($child);
+
+        $this->assertCount(1, $events);
+        $this->assertEquals('product.availability', $events[0]['type']);
+        $this->assertEquals('variation-101', $events[0]['data']['identification_number']);
+        $this->assertEquals('SKU-C1', $events[0]['data']['sku']);
     }
 
     public function testGroupedProductPricingUsesMinChildPrice(): void
@@ -858,7 +1251,502 @@ class ProductFormatterTest extends TestCase
         $this->assertEmpty($events, 'Product not assigned to enabled store view website should return empty');
     }
 
-    private function createSimpleProduct(int $id, string $name, string $sku, float $price, float $finalPrice, array $websiteIds = ['1'], array $tierPrices = []): Product&MockObject
+    public function testMinOrderQuantityIsEmittedPerChannel(): void
+    {
+        $product = $this->createSimpleProduct(42, 'Min-Qty Item', 'SKU-42', 10.0, 10.0);
+        $this->productRepository->method('getById')->willReturn($product);
+
+        $stockItem = $this->createMock(StockItemInterface::class);
+        $stockItem->method('getIsInStock')->willReturn(true);
+        $stockItem->method('getManageStock')->willReturn(false);
+        $stockItem->method('getMinSaleQty')->willReturn(5.0);
+        $this->stockRegistry->method('getStockItem')->willReturn($stockItem);
+
+        $events = $this->formatter->format($product);
+
+        $this->assertCount(1, $events);
+        $this->assertArrayHasKey('min_order_quantities', $events[0]['data']);
+        $this->assertSame(['' => 5], $events[0]['data']['min_order_quantities']);
+    }
+
+    public function testMinOrderQuantityDefaultsToOneWhenStockItemReturnsZero(): void
+    {
+        // PS hit a bug where minimal_quantity=0 broke cart math. Clamp >=1
+        // matches PrestaShop's `$parentMinQty < 1 ? 1` guard.
+        $product = $this->createSimpleProduct(42, 'Zero-Qty Item', 'SKU-42', 10.0, 10.0);
+        $this->productRepository->method('getById')->willReturn($product);
+
+        $stockItem = $this->createMock(StockItemInterface::class);
+        $stockItem->method('getIsInStock')->willReturn(true);
+        $stockItem->method('getManageStock')->willReturn(false);
+        $stockItem->method('getMinSaleQty')->willReturn(0.0);
+        $this->stockRegistry->method('getStockItem')->willReturn($stockItem);
+
+        $events = $this->formatter->format($product);
+
+        $this->assertSame(['' => 1], $events[0]['data']['min_order_quantities']);
+    }
+
+    public function testMaxOrderQuantityIsEmittedPerChannel(): void
+    {
+        $product = $this->createSimpleProduct(42, 'Max-Qty Item', 'SKU-42', 10.0, 10.0);
+        $this->productRepository->method('getById')->willReturn($product);
+
+        $stockItem = $this->createMock(StockItemInterface::class);
+        $stockItem->method('getIsInStock')->willReturn(true);
+        $stockItem->method('getManageStock')->willReturn(false);
+        $stockItem->method('getMaxSaleQty')->willReturn(8.0);
+        $this->stockRegistry->method('getStockItem')->willReturn($stockItem);
+
+        $events = $this->formatter->format($product);
+
+        $this->assertCount(1, $events);
+        $data = $events[0]['data'];
+        $this->assertArrayHasKey('max_order_quantities', $data);
+        $this->assertSame(['' => 8], $data['max_order_quantities']);
+
+        // Product-level scalars travel alongside the per-channel dicts.
+        $this->assertTrue($data['available_for_order']);
+        $this->assertNull($data['condition']);
+        $this->assertFalse($data['is_virtual']);
+    }
+
+    public function testMaxOrderQuantityIsNullWhenStockItemReturnsZeroOrLess(): void
+    {
+        // max_sale_qty <= 0 means "no limit" — emit null, not 0.
+        $product = $this->createSimpleProduct(42, 'No-Cap Item', 'SKU-42', 10.0, 10.0);
+        $this->productRepository->method('getById')->willReturn($product);
+
+        $stockItem = $this->createMock(StockItemInterface::class);
+        $stockItem->method('getIsInStock')->willReturn(true);
+        $stockItem->method('getManageStock')->willReturn(false);
+        $stockItem->method('getMaxSaleQty')->willReturn(0.0);
+        $this->stockRegistry->method('getStockItem')->willReturn($stockItem);
+
+        $events = $this->formatter->format($product);
+
+        $this->assertSame(['' => null], $events[0]['data']['max_order_quantities']);
+    }
+
+    public function testIsVirtualTrueForDownloadableProduct(): void
+    {
+        $product = $this->createSimpleProduct(42, 'E-Book', 'SKU-42', 10.0, 10.0);
+        // Override the type to downloadable for this product.
+        $product = $this->getMockBuilder(Product::class)
+            ->disableOriginalConstructor()
+            ->addMethods(['getDescription'])
+            ->onlyMethods([
+                'getId', 'getName', 'getSku', 'getPrice', 'getFinalPrice',
+                'getTypeId', 'getProductUrl', 'getStatus', 'isAvailable',
+                'getCategoryIds', 'getAttributeText', 'getAttributes',
+                'getMediaGalleryImages', 'setStoreId', 'getTierPrices',
+                'getWebsiteIds', 'getVisibility', 'getData',
+            ])
+            ->getMock();
+        $product->method('getId')->willReturn(42);
+        $product->method('getName')->willReturn('E-Book');
+        $product->method('getSku')->willReturn('SKU-42');
+        $product->method('getPrice')->willReturn(10.0);
+        $product->method('getFinalPrice')->willReturn(10.0);
+        $product->method('getTypeId')->willReturn('downloadable');
+        $product->method('getProductUrl')->willReturn('https://shop.test/product/SKU-42');
+        $product->method('getDescription')->willReturn('<p>Digital download</p>');
+        $product->method('getStatus')->willReturn(1);
+        $product->method('getVisibility')->willReturn(4);
+        $product->method('getData')->willReturn(null);
+        $product->method('isAvailable')->willReturn(true);
+        $product->method('getCategoryIds')->willReturn([]);
+        $product->method('getAttributeText')->willReturn(null);
+        $product->method('getAttributes')->willReturn([]);
+        $product->method('getMediaGalleryImages')->willReturn(null);
+        $product->method('setStoreId')->willReturnSelf();
+        $product->method('getTierPrices')->willReturn([]);
+        $product->method('getWebsiteIds')->willReturn(['1']);
+
+        $this->productRepository->method('getById')->willReturn($product);
+
+        $stockItem = $this->createMock(StockItemInterface::class);
+        $stockItem->method('getIsInStock')->willReturn(true);
+        $stockItem->method('getManageStock')->willReturn(false);
+        $this->stockRegistry->method('getStockItem')->willReturn($stockItem);
+
+        $events = $this->formatter->format($product);
+
+        $this->assertTrue($events[0]['data']['is_virtual']);
+    }
+
+    public function testAvailableForOrderFalseWhenNotVisibleIndividually(): void
+    {
+        // Visibility "not visible individually" (1) means no public buy path.
+        $product = $this->createSimpleProduct(42, 'Hidden Item', 'SKU-42', 10.0, 10.0);
+        $product = $this->getMockBuilder(Product::class)
+            ->disableOriginalConstructor()
+            ->addMethods(['getDescription'])
+            ->onlyMethods([
+                'getId', 'getName', 'getSku', 'getPrice', 'getFinalPrice',
+                'getTypeId', 'getProductUrl', 'getStatus', 'isAvailable',
+                'getCategoryIds', 'getAttributeText', 'getAttributes',
+                'getMediaGalleryImages', 'setStoreId', 'getTierPrices',
+                'getWebsiteIds', 'getVisibility', 'getData',
+            ])
+            ->getMock();
+        $product->method('getId')->willReturn(42);
+        $product->method('getName')->willReturn('Hidden Item');
+        $product->method('getSku')->willReturn('SKU-42');
+        $product->method('getPrice')->willReturn(10.0);
+        $product->method('getFinalPrice')->willReturn(10.0);
+        $product->method('getTypeId')->willReturn('simple');
+        $product->method('getProductUrl')->willReturn('https://shop.test/product/SKU-42');
+        $product->method('getDescription')->willReturn('<p>Hidden</p>');
+        $product->method('getStatus')->willReturn(1);
+        $product->method('getVisibility')->willReturn(\Magento\Catalog\Model\Product\Visibility::VISIBILITY_NOT_VISIBLE);
+        $product->method('getData')->willReturn(null);
+        $product->method('isAvailable')->willReturn(true);
+        $product->method('getCategoryIds')->willReturn([]);
+        $product->method('getAttributeText')->willReturn(null);
+        $product->method('getAttributes')->willReturn([]);
+        $product->method('getMediaGalleryImages')->willReturn(null);
+        $product->method('setStoreId')->willReturnSelf();
+        $product->method('getTierPrices')->willReturn([]);
+        $product->method('getWebsiteIds')->willReturn(['1']);
+
+        $this->productRepository->method('getById')->willReturn($product);
+
+        $stockItem = $this->createMock(StockItemInterface::class);
+        $stockItem->method('getIsInStock')->willReturn(true);
+        $stockItem->method('getManageStock')->willReturn(false);
+        $this->stockRegistry->method('getStockItem')->willReturn($stockItem);
+
+        $events = $this->formatter->format($product);
+
+        $this->assertFalse($events[0]['data']['available_for_order']);
+    }
+
+    // --- formatAvailability() — lightweight stock/availability events ---
+
+    public function testFormatAvailabilitySimpleProductPayloadShape(): void
+    {
+        // Same channel-key logic as format() (getStoreViewMap + getChannel),
+        // but a type-agnostic payload with only identification_number, sku,
+        // availability_statuses and stock_quantities — no names/prices/etc.
+        $product = $this->createSimpleProduct(42, 'Test', 'SKU-42', 10.0, 10.0);
+
+        $stockItem = $this->createMock(StockItemInterface::class);
+        $stockItem->method('getIsInStock')->willReturn(true);
+        $stockItem->method('getManageStock')->willReturn(true);
+        $stockItem->method('getQty')->willReturn(7);
+        $this->stockRegistry->method('getStockItem')->willReturn($stockItem);
+
+        $events = $this->formatter->formatAvailability($product);
+
+        $this->assertCount(1, $events);
+        $event = $events[0];
+        $this->assertEquals('product.availability', $event['type']);
+
+        $data = $event['data'];
+        // Type-agnostic payload: exactly these four keys, nothing else.
+        $this->assertSame(
+            ['identification_number', 'sku', 'availability_statuses', 'stock_quantities'],
+            array_keys($data)
+        );
+        $this->assertEquals('product-42', $data['identification_number']);
+        $this->assertEquals('SKU-42', $data['sku']);
+
+        // Per-channel keys match the full format() output (default channel '').
+        $this->assertSame([''], array_keys($data['availability_statuses']));
+        $this->assertSame([''], array_keys($data['stock_quantities']));
+        $this->assertEquals('available', $data['availability_statuses']['']);
+        $this->assertSame(7, $data['stock_quantities']['']);
+        $this->assertIsInt($data['stock_quantities']['']);
+    }
+
+    public function testFormatAvailabilityChannelKeysMatchFullFormat(): void
+    {
+        // The contract: lightweight availability must use the SAME per-channel
+        // keys that the full product event uses, so a lightweight update
+        // overwrites the same fields. Drive both off a custom channel.
+        $config = $this->createMock(Config::class);
+        $config->method('getEnabledStoreViewIds')->willReturn([1]);
+        $config->method('getLanguageCode')->willReturn('en-us');
+        $config->method('getChannel')->willReturn('b2b');
+        $config->method('getBrandAttribute')->willReturn('');
+
+        $formatter = new ProductFormatter(
+            $config,
+            $this->storeManager,
+            $this->stockRegistry,
+            $this->emulation,
+            $this->categoryCollectionFactory,
+            $this->logger,
+            $this->productRepository,
+            $this->taxHelper,
+            $this->configurableType,
+        );
+
+        $product = $this->createSimpleProduct(42, 'Test', 'SKU-42', 10.0, 10.0);
+        $this->productRepository->method('getById')->willReturn($product);
+
+        $stockItem = $this->createMock(StockItemInterface::class);
+        $stockItem->method('getIsInStock')->willReturn(true);
+        $stockItem->method('getManageStock')->willReturn(true);
+        $stockItem->method('getQty')->willReturn(7);
+        $this->stockRegistry->method('getStockItem')->willReturn($stockItem);
+
+        $full = $formatter->format($product);
+        $availability = $formatter->formatAvailability($product);
+
+        $this->assertEquals(
+            array_keys($full[0]['data']['availability_statuses']),
+            array_keys($availability[0]['data']['availability_statuses']),
+            'Lightweight availability keys must match the full event keys'
+        );
+        $this->assertEquals(['b2b'], array_keys($availability[0]['data']['availability_statuses']));
+        $this->assertEquals('available', $availability[0]['data']['availability_statuses']['b2b']);
+    }
+
+    public function testFormatAvailabilityOutOfStockStatus(): void
+    {
+        $product = $this->createSimpleProduct(42, 'Test', 'SKU-42', 10.0, 10.0);
+
+        $stockItem = $this->createMock(StockItemInterface::class);
+        $stockItem->method('getIsInStock')->willReturn(false);
+        $stockItem->method('getManageStock')->willReturn(true);
+        $stockItem->method('getQty')->willReturn(0);
+        $stockItem->method('getBackorders')->willReturn(0);
+        $this->stockRegistry->method('getStockItem')->willReturn($stockItem);
+
+        $events = $this->formatter->formatAvailability($product);
+
+        $this->assertEquals('out_of_stock', $events[0]['data']['availability_statuses']['']);
+        $this->assertSame(0, $events[0]['data']['stock_quantities']['']);
+    }
+
+    public function testFormatAvailabilityBackorderStatus(): void
+    {
+        $product = $this->createSimpleProduct(42, 'Test', 'SKU-42', 10.0, 10.0);
+
+        $stockItem = $this->createMock(StockItemInterface::class);
+        $stockItem->method('getIsInStock')->willReturn(true);
+        $stockItem->method('getManageStock')->willReturn(true);
+        $stockItem->method('getQty')->willReturn(0);
+        $stockItem->method('getBackorders')->willReturn(1);
+        $this->stockRegistry->method('getStockItem')->willReturn($stockItem);
+
+        $events = $this->formatter->formatAvailability($product);
+
+        $this->assertEquals('backorder', $events[0]['data']['availability_statuses']['']);
+    }
+
+    public function testFormatAvailabilityUnmanagedStockQuantityIsNull(): void
+    {
+        // When stock isn't managed, Magento can't report a count — quantity must
+        // be null (not 0), so the lightweight event matches what format() emits.
+        $product = $this->createSimpleProduct(42, 'Test', 'SKU-42', 10.0, 10.0);
+
+        $stockItem = $this->createMock(StockItemInterface::class);
+        $stockItem->method('getIsInStock')->willReturn(true);
+        $stockItem->method('getManageStock')->willReturn(false);
+        $this->stockRegistry->method('getStockItem')->willReturn($stockItem);
+
+        $events = $this->formatter->formatAvailability($product);
+
+        $this->assertEquals('available', $events[0]['data']['availability_statuses']['']);
+        $this->assertNull($events[0]['data']['stock_quantities']['']);
+    }
+
+    public function testFormatAvailabilityProductNotOnWebsiteReturnsEmpty(): void
+    {
+        $product = $this->createSimpleProduct(42, 'Test', 'SKU-42', 10.0, 10.0, ['2']);
+
+        $this->assertEmpty($this->formatter->formatAvailability($product));
+    }
+
+    // --- formatAvailability() — configurable products ---
+
+    public function testFormatAvailabilityConfigurableAggregatesParentAndChildren(): void
+    {
+        // Child 1 in stock (qty 5), child 2 out of stock. Parent should
+        // aggregate to "available" (any enabled child available) with a null
+        // stock quantity, and each child emits its own variation-{id} event
+        // carrying its own per-channel stock.
+        $child1 = $this->createConfigurableChildMock(101, 'SKU-C1');
+        $child2 = $this->createConfigurableChildMock(102, 'SKU-C2');
+
+        $typeInstance = $this->getMockBuilder(\Magento\ConfigurableProduct\Model\Product\Type\Configurable::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['getUsedProducts'])
+            ->getMock();
+        $typeInstance->method('getUsedProducts')->willReturn([$child1, $child2]);
+
+        $parent = $this->createConfigurableParentMock(42, 'SKU-CONFIG', $typeInstance);
+
+        // Stock read per child via getStockItem($child->getId()): child 101 in
+        // stock (qty 5), child 102 out of stock (qty 0).
+        $this->stockRegistry->method('getStockItem')->willReturnCallback(
+            function (int $productId) {
+                $stockItem = $this->createMock(StockItemInterface::class);
+                $inStock = ($productId === 101);
+                $stockItem->method('getIsInStock')->willReturn($inStock);
+                $stockItem->method('getManageStock')->willReturn(true);
+                $stockItem->method('getQty')->willReturn($inStock ? 5 : 0);
+                $stockItem->method('getBackorders')->willReturn(0);
+                return $stockItem;
+            }
+        );
+
+        $events = $this->formatter->formatAvailability($parent);
+
+        // 1 parent + 2 children
+        $this->assertCount(3, $events);
+
+        // Parent event first
+        $parentEvent = $events[0];
+        $this->assertEquals('product.availability', $parentEvent['type']);
+        $this->assertEquals('product-42', $parentEvent['data']['identification_number']);
+        $this->assertEquals('SKU-CONFIG', $parentEvent['data']['sku']);
+        $this->assertEquals(
+            'available',
+            $parentEvent['data']['availability_statuses'][''],
+            'Parent is available when any enabled child is available'
+        );
+        // Parent stock is derived, not stored — always null.
+        $this->assertNull($parentEvent['data']['stock_quantities']['']);
+
+        // Index children by identification_number for order-independent asserts.
+        $byId = [];
+        foreach (array_slice($events, 1) as $childEvent) {
+            $byId[$childEvent['data']['identification_number']] = $childEvent['data'];
+        }
+
+        $this->assertArrayHasKey('variation-101', $byId);
+        $this->assertArrayHasKey('variation-102', $byId);
+
+        $this->assertEquals('SKU-C1', $byId['variation-101']['sku']);
+        $this->assertEquals('available', $byId['variation-101']['availability_statuses']['']);
+        $this->assertSame(5, $byId['variation-101']['stock_quantities']['']);
+
+        $this->assertEquals('SKU-C2', $byId['variation-102']['sku']);
+        $this->assertEquals('out_of_stock', $byId['variation-102']['availability_statuses']['']);
+        $this->assertSame(0, $byId['variation-102']['stock_quantities']['']);
+    }
+
+    public function testFormatAvailabilityConfigurableParentBackorderChildReportsBackorder(): void
+    {
+        // A backorder-only child surfaces the parent as 'backorder' — still
+        // sellable, but more accurate than 'available'. Matches the three-state
+        // aggregation in formatConfigurable() and the PrestaShop / WooCommerce
+        // reference, so all integrations label a backorder-only configurable
+        // product the same way.
+        $child = $this->createConfigurableChildMock(101, 'SKU-C1');
+
+        $typeInstance = $this->getMockBuilder(\Magento\ConfigurableProduct\Model\Product\Type\Configurable::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['getUsedProducts'])
+            ->getMock();
+        $typeInstance->method('getUsedProducts')->willReturn([$child]);
+
+        $parent = $this->createConfigurableParentMock(42, 'SKU-CONFIG', $typeInstance);
+
+        $stockItem = $this->createMock(StockItemInterface::class);
+        $stockItem->method('getIsInStock')->willReturn(true);
+        $stockItem->method('getManageStock')->willReturn(true);
+        $stockItem->method('getQty')->willReturn(0);
+        $stockItem->method('getBackorders')->willReturn(1);
+        $this->stockRegistry->method('getStockItem')->willReturn($stockItem);
+
+        $events = $this->formatter->formatAvailability($parent);
+
+        $this->assertCount(2, $events);
+        $this->assertEquals('backorder', $events[0]['data']['availability_statuses']['']);
+        $this->assertEquals('backorder', $events[1]['data']['availability_statuses']['']);
+    }
+
+    public function testFormatAvailabilityConfigurableUntrackedChildQuantityIsNull(): void
+    {
+        // Unmanaged child stock → quantity null even on the lightweight path.
+        $child = $this->createConfigurableChildMock(101, 'SKU-C1');
+
+        $typeInstance = $this->getMockBuilder(\Magento\ConfigurableProduct\Model\Product\Type\Configurable::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['getUsedProducts'])
+            ->getMock();
+        $typeInstance->method('getUsedProducts')->willReturn([$child]);
+
+        $parent = $this->createConfigurableParentMock(42, 'SKU-CONFIG', $typeInstance);
+
+        $stockItem = $this->createMock(StockItemInterface::class);
+        $stockItem->method('getIsInStock')->willReturn(true);
+        $stockItem->method('getManageStock')->willReturn(false);
+        $this->stockRegistry->method('getStockItem')->willReturn($stockItem);
+
+        $events = $this->formatter->formatAvailability($parent);
+
+        $childEvent = $events[1];
+        $this->assertEquals('variation-101', $childEvent['data']['identification_number']);
+        $this->assertEquals('available', $childEvent['data']['availability_statuses']['']);
+        $this->assertNull($childEvent['data']['stock_quantities']['']);
+    }
+
+    public function testFormatAvailabilityConfigurableSkipsDisabledChildAndParentOutOfStock(): void
+    {
+        // Only child is disabled → no variation event, and parent aggregates to
+        // out_of_stock (no enabled children).
+        $child = $this->createConfigurableChildMock(101, 'SKU-DC', Status::STATUS_DISABLED);
+
+        $typeInstance = $this->getMockBuilder(\Magento\ConfigurableProduct\Model\Product\Type\Configurable::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['getUsedProducts'])
+            ->getMock();
+        $typeInstance->method('getUsedProducts')->willReturn([$child]);
+
+        $parent = $this->createConfigurableParentMock(42, 'SKU-CONFIG', $typeInstance);
+
+        $events = $this->formatter->formatAvailability($parent);
+
+        // Only the parent event — disabled child is skipped.
+        $this->assertCount(1, $events);
+        $this->assertEquals('product-42', $events[0]['data']['identification_number']);
+        $this->assertEquals('out_of_stock', $events[0]['data']['availability_statuses']['']);
+        $this->assertNull($events[0]['data']['stock_quantities']['']);
+    }
+
+    /**
+     * Minimal enabled configurable child for the lightweight availability path.
+     * Only getId / getSku / getStatus are read (stock comes from the registry).
+     */
+    private function createConfigurableChildMock(int $id, string $sku, int $status = Status::STATUS_ENABLED): Product&MockObject
+    {
+        $child = $this->getMockBuilder(Product::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['getId', 'getSku', 'getStatus'])
+            ->getMock();
+        $child->method('getId')->willReturn($id);
+        $child->method('getSku')->willReturn($sku);
+        $child->method('getStatus')->willReturn($status);
+
+        return $child;
+    }
+
+    /**
+     * Minimal configurable parent for the lightweight availability path. Only
+     * getId / getSku / getTypeId / getTypeInstance / getWebsiteIds are read.
+     */
+    private function createConfigurableParentMock(int $id, string $sku, MockObject $typeInstance): Product&MockObject
+    {
+        $parent = $this->getMockBuilder(Product::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['getId', 'getSku', 'getTypeId', 'getTypeInstance', 'getWebsiteIds'])
+            ->getMock();
+        $parent->method('getId')->willReturn($id);
+        $parent->method('getSku')->willReturn($sku);
+        $parent->method('getTypeId')->willReturn('configurable');
+        $parent->method('getTypeInstance')->willReturn($typeInstance);
+        $parent->method('getWebsiteIds')->willReturn(['1']);
+
+        return $parent;
+    }
+
+    private function createSimpleProduct(int $id, string $name, string $sku, float $price, float $finalPrice, array $websiteIds = ['1'], array $tierPrices = [], int $visibility = 4): Product&MockObject
     {
         $product = $this->getMockBuilder(Product::class)
             ->disableOriginalConstructor()
@@ -868,7 +1756,7 @@ class ProductFormatterTest extends TestCase
                 'getTypeId', 'getProductUrl', 'getStatus', 'isAvailable',
                 'getCategoryIds', 'getAttributeText', 'getAttributes',
                 'getMediaGalleryImages', 'setStoreId', 'getTierPrices',
-                'getWebsiteIds',
+                'getWebsiteIds', 'getVisibility', 'getData',
             ])
             ->getMock();
 
@@ -881,6 +1769,8 @@ class ProductFormatterTest extends TestCase
         $product->method('getProductUrl')->willReturn('https://shop.test/product/' . $sku);
         $product->method('getDescription')->willReturn('<p>A test product</p>');
         $product->method('getStatus')->willReturn(1);
+        $product->method('getVisibility')->willReturn($visibility); // default 4 = VISIBILITY_BOTH (catalog + search)
+        $product->method('getData')->willReturn(null);
         $product->method('isAvailable')->willReturn(true);
         $product->method('getCategoryIds')->willReturn([]);
         $product->method('getAttributeText')->willReturn(null);

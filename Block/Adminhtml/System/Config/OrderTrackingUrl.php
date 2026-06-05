@@ -4,11 +4,34 @@ declare(strict_types=1);
 
 namespace Emporiqa\ChatAssistant\Block\Adminhtml\System\Config;
 
+use Emporiqa\ChatAssistant\Model\Config as EmporiqaConfig;
+use Magento\Backend\Block\Template\Context;
 use Magento\Config\Block\System\Config\Form\Field;
 use Magento\Framework\Data\Form\Element\AbstractElement;
 
 class OrderTrackingUrl extends Field
 {
+    public function __construct(
+        Context $context,
+        private EmporiqaConfig $emporiqaConfig,
+        array $data = [],
+    ) {
+        parent::__construct($context, $data);
+    }
+
+    /**
+     * Suppress the entire row (label + value) when the merchant hasn't
+     * connected yet. The URL is meaningless without an Emporiqa dashboard
+     * to paste it into; showing it pre-connection is just noise.
+     */
+    public function render(AbstractElement $element): string
+    {
+        if (!$this->emporiqaConfig->isEnabled()) {
+            return '';
+        }
+        return parent::render($element);
+    }
+
     protected function _getElementHtml(AbstractElement $element): string
     {
         $defaultStore = $this->_storeManager->getDefaultStoreView();

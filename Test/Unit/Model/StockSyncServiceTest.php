@@ -6,6 +6,7 @@ namespace Emporiqa\ChatAssistant\Test\Unit\Model;
 
 use Emporiqa\ChatAssistant\Model\Config;
 use Emporiqa\ChatAssistant\Model\ProductFormatter;
+use Emporiqa\ChatAssistant\Model\ProductSyncRegistry;
 use Emporiqa\ChatAssistant\Model\Queue\StockSyncPublisher;
 use Emporiqa\ChatAssistant\Model\Queue\WebhookPublisher;
 use Emporiqa\ChatAssistant\Model\StockSyncService;
@@ -28,6 +29,7 @@ class StockSyncServiceTest extends TestCase
     private StockSyncPublisher&MockObject $stockSyncPublisher;
     private Configurable&MockObject $configurableType;
     private LoggerInterface&MockObject $logger;
+    private ProductSyncRegistry $syncRegistry;
 
     protected function setUp(): void
     {
@@ -38,6 +40,7 @@ class StockSyncServiceTest extends TestCase
         $this->stockSyncPublisher = $this->createMock(StockSyncPublisher::class);
         $this->configurableType = $this->createMock(Configurable::class);
         $this->logger = $this->createMock(LoggerInterface::class);
+        $this->syncRegistry = new ProductSyncRegistry();
 
         $this->service = new StockSyncService(
             $this->config,
@@ -47,6 +50,7 @@ class StockSyncServiceTest extends TestCase
             $this->stockSyncPublisher,
             $this->configurableType,
             $this->logger,
+            $this->syncRegistry,
         );
     }
 
@@ -260,6 +264,95 @@ class StockSyncServiceTest extends TestCase
         $this->webhookPublisher->expects($this->never())->method('publish');
 
         $this->service->syncBySkus(['NOPE']);
+    }
+
+    // --- syncAvailabilityByProductIds (lightweight) ---
+
+    public function testAvailabilitySkipsWhenDisabled(): void
+    {
+        $this->config->method('isEnabled')->willReturn(false);
+        $this->webhookPublisher->expects($this->never())->method('publish');
+
+        $this->service->syncAvailabilityByProductIds([1]);
+    }
+
+    public function testAvailabilityEmitsLightweightEvent(): void
+    {
+        $this->enableSync();
+
+        $product = $this->createProductMock(42, Status::STATUS_ENABLED);
+        $this->productRepository->method('getById')->with(42)->willReturn($product);
+
+        $events = [[
+            'type' => 'product.availability',
+            'data' => [
+                'identification_number' => 'product-42',
+                'sku' => 'SKU-42',
+                'availability_statuses' => ['base' => 'available'],
+                'stock_quantities' => ['base' => 7],
+            ],
+        ]];
+        $this->productFormatter->method('formatAvailability')->with($product)->willReturn($events);
+        $this->configurableType->method('getParentIdsByChild')->with(42)->willReturn([]);
+
+        // Full format() must never be called on the lightweight path
+        $this->productFormatter->expects($this->never())->method('format');
+        $this->webhookPublisher->expects($this->once())->method('publish')->with($events);
+
+        $this->service->syncAvailabilityByProductIds([42]);
+    }
+
+    public function testAvailabilitySkipsProductAlreadyFullySynced(): void
+    {
+        $this->enableSync();
+
+        // Simulate ProductSaveObserver having queued a full update this request
+        $this->syncRegistry->markFullySynced(42);
+
+        $this->productRepository->expects($this->never())->method('getById');
+        $this->productFormatter->expects($this->never())->method('formatAvailability');
+        $this->webhookPublisher->expects($this->never())->method('publish');
+
+        $this->service->syncAvailabilityByProductIds([42]);
+    }
+
+    public function testAvailabilityDoesNotReEmitConfigurableParent(): void
+    {
+        $this->enableSync();
+
+        $child = $this->createProductMock(5, Status::STATUS_ENABLED);
+        $this->productRepository->method('getById')->with(5)->willReturn($child);
+
+        $childEvents = [['type' => 'product.availability', 'data' => ['identification_number' => 'variation-5']]];
+        $this->productFormatter->method('formatAvailability')->with($child)->willReturn($childEvents);
+
+        // A stock-only change must NOT re-emit the configurable parent: Emporiqa
+        // derives the parent's aggregate availability/stock on-demand from its
+        // children at read time, so the child event alone is sufficient.
+        $this->configurableType->expects($this->never())->method('getParentIdsByChild');
+
+        $this->webhookPublisher->expects($this->once())
+            ->method('publish')
+            ->with($childEvents);
+
+        $this->service->syncAvailabilityByProductIds([5]);
+    }
+
+    public function testAvailabilityBySkusResolvesAndEmits(): void
+    {
+        $this->enableSync();
+
+        $product = $this->createProductMock(20, Status::STATUS_ENABLED);
+        $this->productRepository->method('get')->with('TEST-SKU')->willReturn($product);
+        $this->productRepository->method('getById')->with(20)->willReturn($product);
+
+        $this->productFormatter->method('formatAvailability')
+            ->willReturn([['type' => 'product.availability', 'data' => []]]);
+        $this->configurableType->method('getParentIdsByChild')->willReturn([]);
+
+        $this->webhookPublisher->expects($this->once())->method('publish');
+
+        $this->service->syncAvailabilityBySkus(['TEST-SKU']);
     }
 
     private function enableSync(): void

@@ -86,6 +86,15 @@ class Run extends Action implements HttpPostActionInterface
             : $this->getPageCount();
 
         $sessionId = $this->webhookClient->startSyncSession($entity);
+        if ($sessionId === null) {
+            // Session-start round-trip to Emporiqa failed — abort so the operator
+            // sees why instead of getting a green "Started" + silent failure.
+            $reason = $this->webhookClient->getLastError();
+            return $this->jsonFactory->create()->setData([
+                'success' => false,
+                'error' => 'Failed to start sync session.' . ($reason ? ' ' . $reason : ''),
+            ]);
+        }
 
         $this->cache->save('1', $lockKey, [], self::LOCK_TTL);
 
@@ -141,11 +150,16 @@ class Run extends Action implements HttpPostActionInterface
             $success = $this->webhookClient->sendBatchEvents($events);
         }
 
-        return $this->jsonFactory->create()->setData([
+        $response = [
             'success' => $success,
             'events_sent' => count($events),
             'offset' => $offset + $batchSize,
-        ]);
+        ];
+        if (!$success) {
+            $response['error'] = $this->webhookClient->getLastError() ?? 'Webhook send failed.';
+        }
+
+        return $this->jsonFactory->create()->setData($response);
     }
 
     private function handleComplete(
@@ -159,9 +173,12 @@ class Run extends Action implements HttpPostActionInterface
             $success = $this->webhookClient->completeSyncSession($sessionId, $entity);
         }
 
-        return $this->jsonFactory->create()->setData([
-            'success' => $success,
-        ]);
+        $response = ['success' => $success];
+        if (!$success) {
+            $response['error'] = $this->webhookClient->getLastError() ?? 'Failed to complete sync session.';
+        }
+
+        return $this->jsonFactory->create()->setData($response);
     }
 
     private function getProductCount(): int

@@ -3,7 +3,7 @@
     "description": "Integrates Magento 2 with Emporiqa chat assistant. Provides product and page sync, in-chat cart operations, order tracking, and a multilingual chat widget.",
     "type": "magento2-module",
     "license": "MIT",
-    "version": "1.0.3",
+    "version": "1.2.0",
     "keywords": [
         "magento2",
         "chat",
@@ -34,7 +34,7 @@
         "magento/framework-message-queue": ">=100.4"
     },
     "suggest": {
-        "magento/module-inventory-api": ">=1.2 — enables MSI source item stock sync"
+        "magento/module-inventory-api": ">=1.2 - enables MSI source item stock sync"
     },
     "autoload": {
         "files": [

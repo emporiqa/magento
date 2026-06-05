@@ -23,7 +23,7 @@ class SourceItemsSavePluginTest extends TestCase
     public function testSyncsBySkuOnSourceItemSave(): void
     {
         $this->stockSyncService->expects($this->once())
-            ->method('syncBySkus')
+            ->method('syncAvailabilityBySkus')
             ->with(['SKU-1', 'SKU-2']);
 
         $this->plugin->afterExecute(
@@ -36,7 +36,7 @@ class SourceItemsSavePluginTest extends TestCase
     public function testPassesEmptyArrayWhenNoItems(): void
     {
         $this->stockSyncService->expects($this->once())
-            ->method('syncBySkus')
+            ->method('syncAvailabilityBySkus')
             ->with([]);
 
         $this->plugin->afterExecute(new \stdClass(), null, []);
@@ -45,7 +45,7 @@ class SourceItemsSavePluginTest extends TestCase
     public function testFiltersEmptySkus(): void
     {
         $this->stockSyncService->expects($this->once())
-            ->method('syncBySkus')
+            ->method('syncAvailabilityBySkus')
             ->with(['VALID']);
 
         $emptyItem = new class {

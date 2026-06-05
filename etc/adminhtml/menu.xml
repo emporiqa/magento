@@ -8,7 +8,7 @@
              sortOrder="100"
              resource="Emporiqa_ChatAssistant::emporiqa"/>
         <add id="Emporiqa_ChatAssistant::sync"
-             title="Sync Dashboard"
+             title="Dashboard"
              module="Emporiqa_ChatAssistant"
              parent="Emporiqa_ChatAssistant::emporiqa"
              sortOrder="10"

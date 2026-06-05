@@ -1,0 +1,15 @@
+{
+    "emporiqa_connect_nonce": {
+        "column": {
+            "state_hash": true,
+            "verifier": true,
+            "created_at": true
+        },
+        "index": {
+            "EMPORIQA_CONNECT_NONCE_CREATED_AT": true
+        },
+        "constraint": {
+            "PRIMARY": true
+        }
+    }
+}

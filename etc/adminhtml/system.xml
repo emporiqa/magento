@@ -12,23 +12,9 @@
             <resource>Emporiqa_ChatAssistant::config</resource>
             <group id="general" translate="label comment" type="text" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0">
                 <label>General Settings</label>
-                <field id="enabled" translate="label comment" type="select" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0">
-                    <label>Enabled</label>
-                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
-                    <comment>Enable or disable the Emporiqa Chat Assistant</comment>
-                </field>
-                <field id="store_id" translate="label comment" type="text" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0">
-                    <label>Store ID</label>
-                    <frontend_model>Emporiqa\ChatAssistant\Block\Adminhtml\System\Config\NoAutocomplete</frontend_model>
-                    <comment><![CDATA[Your Emporiqa Store ID. Find it in your <a href="https://emporiqa.com/platform/store-settings/?tab=integration#integration-overview" target="_blank">Emporiqa dashboard under Settings → Store Integration</a>.]]></comment>
-                    <validate>required-entry</validate>
-                </field>
-                <field id="webhook_secret" translate="label comment" type="obscure" sortOrder="30" showInDefault="1" showInWebsite="0" showInStore="0">
-                    <label>Connection Secret</label>
-                    <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
-                    <frontend_model>Emporiqa\ChatAssistant\Block\Adminhtml\System\Config\NoAutocomplete</frontend_model>
-                    <comment><![CDATA[Your connection secret for HMAC signing. Find it in your <a href="https://emporiqa.com/platform/store-settings/?tab=integration#integration-overview" target="_blank">Emporiqa dashboard under Settings → Store Integration</a>.]]></comment>
-                    <validate>required-entry</validate>
+                <field id="connect_button" translate="label" type="label" sortOrder="5" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label/>
+                    <frontend_model>Emporiqa\ChatAssistant\Block\Adminhtml\System\Config\ConnectButton</frontend_model>
                 </field>
                 <field id="enabled_store_views" translate="label comment" type="multiselect" sortOrder="40" showInDefault="1" showInWebsite="0" showInStore="0">
                     <label>Enabled Store Views</label>
@@ -36,10 +22,33 @@
                     <comment>Select store views to sync and display the widget on. Each store view maps to a language.</comment>
                     <can_be_empty>1</can_be_empty>
                 </field>
+                <field id="brand_attribute" translate="label comment" type="select" sortOrder="45" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Brand Attribute</label>
+                    <source_model>Emporiqa\ChatAssistant\Model\Source\ProductAttributes</source_model>
+                    <config_path>emporiqa/sync/brand_attribute</config_path>
+                    <comment><![CDATA[<strong>Important.</strong> Pick the product attribute that holds the brand / manufacturer for your catalog. The chat assistant uses this to recommend by brand ("a Bosch dishwasher with steam"). Leave empty only if your catalog truly has no brand concept.]]></comment>
+                </field>
                 <field id="order_tracking_url" translate="label comment" type="text" sortOrder="50" showInDefault="1" showInWebsite="0" showInStore="0">
                     <label>Order Tracking URL</label>
                     <frontend_model>Emporiqa\ChatAssistant\Block\Adminhtml\System\Config\OrderTrackingUrl</frontend_model>
-                    <comment><![CDATA[Copy this URL into your <a href="https://emporiqa.com/platform/store-settings/?tab=integration#order-tracking" target="_blank">Emporiqa dashboard under Settings → Store Integration → Order Tracking</a>.]]></comment>
+                    <comment><![CDATA[Copy this URL into your <a href="https://emporiqa.com/platform/store-settings/?tab=integration#order-tracking" target="_blank">Emporiqa dashboard under Settings &rarr; Store Integration &rarr; Order Tracking</a>.]]></comment>
+                </field>
+            </group>
+            <group id="manual_credentials" translate="label comment" type="text" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0">
+                <label>Manual credentials (advanced)</label>
+                <comment><![CDATA[Most stores should use the Connect button above. Use these fields only if the one-click connect did not finish, or if you are pasting credentials from your Emporiqa dashboard.]]></comment>
+                <field id="store_id" translate="label comment" type="text" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Store ID</label>
+                    <config_path>emporiqa/general/store_id</config_path>
+                    <frontend_model>Emporiqa\ChatAssistant\Block\Adminhtml\System\Config\NoAutocomplete</frontend_model>
+                    <comment><![CDATA[Your Emporiqa Store ID. Find it in your <a href="https://emporiqa.com/platform/store-settings/?tab=integration#integration-overview" target="_blank">Emporiqa dashboard under Settings &rarr; Store Integration</a>.]]></comment>
+                </field>
+                <field id="webhook_secret" translate="label comment" type="obscure" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Connection Secret</label>
+                    <config_path>emporiqa/general/webhook_secret</config_path>
+                    <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
+                    <frontend_model>Emporiqa\ChatAssistant\Block\Adminhtml\System\Config\NoAutocomplete</frontend_model>
+                    <comment><![CDATA[Your connection secret for HMAC signing. Find it in your <a href="https://emporiqa.com/platform/store-settings/?tab=integration#integration-overview" target="_blank">Emporiqa dashboard under Settings &rarr; Store Integration</a>.]]></comment>
                 </field>
             </group>
             <group id="advanced" translate="label" type="text" sortOrder="40" showInDefault="1" showInWebsite="0" showInStore="0">
@@ -56,20 +65,14 @@
                     <config_path>emporiqa/sync/sync_pages</config_path>
                     <comment>Enabled by default. Disable only if you want to stop sending CMS page changes to Emporiqa.</comment>
                 </field>
-                <field id="brand_attribute" translate="label comment" type="select" sortOrder="30" showInDefault="1" showInWebsite="0" showInStore="0">
-                    <label>Brand Attribute</label>
-                    <source_model>Emporiqa\ChatAssistant\Model\Source\ProductAttributes</source_model>
-                    <config_path>emporiqa/sync/brand_attribute</config_path>
-                    <comment>Product attribute used for brand. Leave empty if your catalog does not use brands.</comment>
-                </field>
                 <field id="webhook_url" translate="label comment" type="text" sortOrder="40" showInDefault="1" showInWebsite="0" showInStore="0">
                     <label>Webhook URL</label>
-                    <comment>Only change this if you are running a custom Emporiqa instance</comment>
+                    <comment>Only change this if you are running a custom Emporiqa instance.</comment>
                     <validate>required-entry validate-url</validate>
                 </field>
                 <field id="batch_size" translate="label comment" type="text" sortOrder="50" showInDefault="1" showInWebsite="0" showInStore="0">
                     <label>Batch Size</label>
-                    <comment>Number of items per webhook batch (default: 50, max: 500)</comment>
+                    <comment>Number of items per webhook batch (default: 50, max: 500).</comment>
                     <validate>required-entry validate-digits validate-greater-than-zero</validate>
                 </field>
             </group>

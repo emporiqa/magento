@@ -39,9 +39,15 @@ class WebhookConsumer
         $success = $this->webhookClient->sendBatchEvents($events);
 
         if (!$success) {
+            // Surface the friendly reason in the exception so it lands in
+            // queue_message_status + `queue:consumers:start --single-thread`
+            // output — without it the operator just sees a count and has to
+            // grep var/log/system.log for the actual reason (401/429/etc).
+            $reason = $this->webhookClient->getLastError() ?? 'unknown reason';
             throw new \RuntimeException(sprintf(
-                'Emporiqa webhook delivery failed for %d queued events',
-                count($events)
+                'Emporiqa webhook delivery failed (%d events): %s',
+                count($events),
+                $reason
             ));
         }
     }

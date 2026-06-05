@@ -9,7 +9,6 @@ use Magento\Store\Model\StoreManagerInterface;
 
 class Config
 {
-    private const XML_PATH_ENABLED = 'emporiqa/general/enabled';
     private const XML_PATH_STORE_ID = 'emporiqa/general/store_id';
     private const XML_PATH_WEBHOOK_URL = 'emporiqa/advanced/webhook_url';
     private const XML_PATH_WEBHOOK_SECRET = 'emporiqa/general/webhook_secret';
@@ -24,9 +23,15 @@ class Config
         private StoreManagerInterface $storeManager,
     ) {}
 
+    /**
+     * "Enabled" now means "module is configured" — Store ID and Connection
+     * Secret both present. The explicit on/off toggle was removed in 1.1.1
+     * to match PrestaShop and WooCommerce; to pause the module without
+     * uninstalling, clear the Store ID or disable via `bin/magento module:disable`.
+     */
     public function isEnabled(): bool
     {
-        return $this->scopeConfig->isSetFlag(self::XML_PATH_ENABLED);
+        return $this->getStoreId() !== '' && $this->getWebhookSecret() !== '';
     }
 
     public function getStoreId(): string

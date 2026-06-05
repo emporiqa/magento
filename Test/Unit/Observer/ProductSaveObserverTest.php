@@ -6,6 +6,7 @@ namespace Emporiqa\ChatAssistant\Test\Unit\Observer;
 
 use Emporiqa\ChatAssistant\Model\Config;
 use Emporiqa\ChatAssistant\Model\ProductFormatter;
+use Emporiqa\ChatAssistant\Model\ProductSyncRegistry;
 use Emporiqa\ChatAssistant\Model\Queue\WebhookPublisher;
 use Emporiqa\ChatAssistant\Observer\ProductSaveObserver;
 use Magento\Catalog\Model\Product;
@@ -23,6 +24,7 @@ class ProductSaveObserverTest extends TestCase
     private ProductFormatter&MockObject $productFormatter;
     private WebhookPublisher&MockObject $webhookPublisher;
     private LoggerInterface&MockObject $logger;
+    private ProductSyncRegistry $syncRegistry;
 
     protected function setUp(): void
     {
@@ -30,12 +32,14 @@ class ProductSaveObserverTest extends TestCase
         $this->productFormatter = $this->createMock(ProductFormatter::class);
         $this->webhookPublisher = $this->createMock(WebhookPublisher::class);
         $this->logger = $this->createMock(LoggerInterface::class);
+        $this->syncRegistry = new ProductSyncRegistry();
 
         $this->productSaveObserver = new ProductSaveObserver(
             $this->config,
             $this->productFormatter,
             $this->webhookPublisher,
             $this->logger,
+            $this->syncRegistry,
         );
     }
 

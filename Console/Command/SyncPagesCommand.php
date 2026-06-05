@@ -84,7 +84,11 @@ class SyncPagesCommand extends Command
             if ($sessionId) {
                 $output->writeln(sprintf('Started sync session: %s', $sessionId));
             } else {
-                $output->writeln('<comment>Failed to start sync session, continuing without session</comment>');
+                $reason = $this->webhookClient->getLastError();
+                $output->writeln(sprintf(
+                    '<comment>Failed to start sync session%s — continuing without session</comment>',
+                    $reason ? ': ' . $reason : ''
+                ));
             }
         }
 
@@ -94,6 +98,7 @@ class SyncPagesCommand extends Command
         $eventsBatch = [];
         $successCount = 0;
         $errorCount = 0;
+        $lastWebhookError = null;
 
         foreach ($collection as $page) {
             try {
@@ -119,6 +124,13 @@ class SyncPagesCommand extends Command
                         $successCount += count($eventsBatch);
                     } else {
                         $errorCount += count($eventsBatch);
+                        $lastWebhookError = $this->webhookClient->getLastError() ?? $lastWebhookError;
+                        $output->writeln('');
+                        $output->writeln(sprintf(
+                            '<error>Batch failed (%d events): %s</error>',
+                            count($eventsBatch),
+                            $lastWebhookError ?? 'unknown error'
+                        ));
                     }
                 } else {
                     $successCount += count($eventsBatch);
@@ -135,6 +147,13 @@ class SyncPagesCommand extends Command
                     $successCount += count($eventsBatch);
                 } else {
                     $errorCount += count($eventsBatch);
+                    $lastWebhookError = $this->webhookClient->getLastError() ?? $lastWebhookError;
+                    $output->writeln('');
+                    $output->writeln(sprintf(
+                        '<error>Final batch failed (%d events): %s</error>',
+                        count($eventsBatch),
+                        $lastWebhookError ?? 'unknown error'
+                    ));
                 }
             } else {
                 $successCount += count($eventsBatch);
@@ -144,12 +163,19 @@ class SyncPagesCommand extends Command
         $progressBar->finish();
         $output->writeln('');
         $output->writeln(sprintf('%d events sent, %d errors', $successCount, $errorCount));
+        if ($lastWebhookError !== null) {
+            $output->writeln(sprintf('<comment>Last webhook error: %s</comment>', $lastWebhookError));
+        }
 
         if ($sessionId && !$dryRun) {
             if ($this->webhookClient->completeSyncSession($sessionId, 'pages')) {
                 $output->writeln(sprintf('Completed sync session: %s', $sessionId));
             } else {
-                $output->writeln('<comment>Failed to complete sync session</comment>');
+                $reason = $this->webhookClient->getLastError();
+                $output->writeln(sprintf(
+                    '<comment>Failed to complete sync session%s</comment>',
+                    $reason ? ': ' . $reason : ''
+                ));
             }
         }
 

@@ -21,9 +21,12 @@ class Index extends Action
 
     public function execute()
     {
+        // Single landing page for both states. The block / template branches:
+        // when not configured, the merchant sees the welcome hero with the
+        // Connect CTA; when configured, the sync UI. No redirect dance.
         $resultPage = $this->resultPageFactory->create();
         $resultPage->setActiveMenu('Emporiqa_ChatAssistant::sync');
-        $resultPage->getConfig()->getTitle()->prepend(__('Emporiqa Sync Dashboard'));
+        $resultPage->getConfig()->getTitle()->prepend(__('Emporiqa'));
         return $resultPage;
     }
 }

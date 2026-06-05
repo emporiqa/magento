@@ -6,9 +6,11 @@ namespace Emporiqa\ChatAssistant\Observer;
 
 use Emporiqa\ChatAssistant\Model\Config;
 use Emporiqa\ChatAssistant\Model\ProductFormatter;
+use Emporiqa\ChatAssistant\Model\ProductSyncRegistry;
 use Emporiqa\ChatAssistant\Model\Queue\WebhookPublisher;
 use Magento\Catalog\Model\Product;
 use Magento\Catalog\Model\Product\Attribute\Source\Status;
+use Magento\ConfigurableProduct\Model\Product\Type\Configurable;
 use Magento\Framework\Event\Observer;
 use Magento\Framework\Event\ObserverInterface;
 use Psr\Log\LoggerInterface;
@@ -20,6 +22,7 @@ class ProductSaveObserver implements ObserverInterface
         private ProductFormatter $productFormatter,
         private WebhookPublisher $webhookPublisher,
         private LoggerInterface $logger,
+        private ProductSyncRegistry $syncRegistry,
     ) {}
 
     public function execute(Observer $observer): void
@@ -35,6 +38,14 @@ class ProductSaveObserver implements ObserverInterface
         }
 
         try {
+            // Mark this product (and configurable children) as fully synced
+            // this request so the lightweight stock path
+            // (StockChangeObserver / SourceItemsSavePlugin), which fires when
+            // the product save re-saves the stock item, does NOT also emit a
+            // redundant product.availability event. The full event below
+            // already carries current availability + stock.
+            $this->markFullySynced($product);
+
             // Disabled products are treated as deletes
             if ((int) $product->getStatus() === Status::STATUS_DISABLED) {
                 $events = $this->productFormatter->formatDisabledAsDelete($product);
@@ -51,6 +62,30 @@ class ProductSaveObserver implements ObserverInterface
                 'product_id' => $product->getId(),
                 'error' => $e->getMessage(),
             ]);
+        }
+    }
+
+    /**
+     * Record the saved product — and, for configurables, its child variation
+     * IDs — in the per-request registry so the lightweight stock path skips
+     * them this request.
+     */
+    private function markFullySynced(Product $product): void
+    {
+        $this->syncRegistry->markFullySynced((int) $product->getId());
+
+        if ($product->getTypeId() !== Configurable::TYPE_CODE) {
+            return;
+        }
+
+        try {
+            $children = $product->getTypeInstance()->getUsedProducts($product);
+            foreach ($children as $child) {
+                $this->syncRegistry->markFullySynced((int) $child->getId());
+            }
+        } catch (\Throwable $e) {
+            // Best-effort: if children can't be loaded, the parent is still
+            // marked, which covers the common case.
         }
     }
 }

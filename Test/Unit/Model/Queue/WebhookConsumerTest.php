@@ -59,7 +59,7 @@ class WebhookConsumerTest extends TestCase
             ->willReturn(false);
 
         $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessage('2 queued events');
+        $this->expectExceptionMessage('2 events');
 
         $this->consumer->process(json_encode($events));
     }
