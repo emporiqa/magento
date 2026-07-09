@@ -24,6 +24,13 @@ class Run extends Action implements HttpPostActionInterface
 
     private const LOCK_TTL = 600;
 
+    /**
+     * Per-session batch counters must outlive the whole sync run (large
+     * catalogs can take a while between init and complete), but not leak
+     * forever when a run is abandoned mid-way.
+     */
+    private const SESSION_STATS_TTL = 3600;
+
     public function __construct(
         Context $context,
         private Config $config,
@@ -62,6 +69,12 @@ class Run extends Action implements HttpPostActionInterface
                     ]);
             }
         } catch (\Throwable $e) {
+            // A batch that dies with an exception (formatter error, DB
+            // hiccup) is still a failed batch — record it against the
+            // session so handleComplete refuses to finalize.
+            if ($step === 'batch' && $sessionId) {
+                $this->bumpSessionCounter($sessionId, 'errors', 1);
+            }
             return $this->jsonFactory->create()->setData([
                 'success' => false,
                 'error' => $e->getMessage(),
@@ -150,6 +163,14 @@ class Run extends Action implements HttpPostActionInterface
             $success = $this->webhookClient->sendBatchEvents($events);
         }
 
+        if ($sessionId) {
+            if ($success) {
+                $this->bumpSessionCounter($sessionId, 'synced', count($events));
+            } else {
+                $this->bumpSessionCounter($sessionId, 'errors', 1);
+            }
+        }
+
         $response = [
             'success' => $success,
             'events_sent' => count($events),
@@ -168,10 +189,42 @@ class Run extends Action implements HttpPostActionInterface
     ): \Magento\Framework\Controller\Result\Json {
         $this->cache->remove('emporiqa_sync_lock_' . $entity);
 
-        $success = true;
-        if ($sessionId) {
-            $success = $this->webhookClient->completeSyncSession($sessionId, $entity);
+        if (!$sessionId) {
+            return $this->jsonFactory->create()->setData(['success' => true]);
         }
+
+        $errors = $this->getSessionCounter($sessionId, 'errors');
+        $synced = $this->getSessionCounter($sessionId, 'synced');
+        $this->clearSessionCounters($sessionId);
+
+        // sync.complete marks items unseen in this session as deleted on
+        // the Emporiqa side, so it must only be sent when every batch
+        // succeeded: a single failed batch would otherwise wipe those
+        // still-existing items from the remote index. Enforced here (not
+        // only in the driving JS) so a bypassed client can't finalize a
+        // broken session.
+        if ($errors > 0) {
+            return $this->jsonFactory->create()->setData([
+                'success' => false,
+                'completion_skipped' => true,
+                'error' => sprintf(
+                    'Sync session was not finalized because %d batch(es) failed: '
+                    . 'items missing from this sync were NOT removed from Emporiqa. '
+                    . 'Re-run the sync after resolving the errors.',
+                    $errors
+                ),
+            ]);
+        }
+
+        if ($synced === 0) {
+            return $this->jsonFactory->create()->setData([
+                'success' => false,
+                'completion_skipped' => true,
+                'error' => 'Sync session was not finalized because no items were synced.',
+            ]);
+        }
+
+        $success = $this->webhookClient->completeSyncSession($sessionId, $entity);
 
         $response = ['success' => $success];
         if (!$success) {
@@ -179,6 +232,31 @@ class Run extends Action implements HttpPostActionInterface
         }
 
         return $this->jsonFactory->create()->setData($response);
+    }
+
+    private function bumpSessionCounter(string $sessionId, string $counter, int $by): void
+    {
+        $key = $this->sessionCounterKey($sessionId, $counter);
+        $value = (int) $this->cache->load($key) + $by;
+        $this->cache->save((string) $value, $key, [], self::SESSION_STATS_TTL);
+    }
+
+    private function getSessionCounter(string $sessionId, string $counter): int
+    {
+        return (int) $this->cache->load($this->sessionCounterKey($sessionId, $counter));
+    }
+
+    private function clearSessionCounters(string $sessionId): void
+    {
+        $this->cache->remove($this->sessionCounterKey($sessionId, 'errors'));
+        $this->cache->remove($this->sessionCounterKey($sessionId, 'synced'));
+    }
+
+    private function sessionCounterKey(string $sessionId, string $counter): string
+    {
+        // The session id is a request parameter — hash it so it can't
+        // inject characters the cache backend treats specially.
+        return 'emporiqa_sync_' . $counter . '_' . sha1($sessionId);
     }
 
     private function getProductCount(): int

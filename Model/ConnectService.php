@@ -298,6 +298,13 @@ class ConnectService
         // the credentials are in the DB.
         $this->cacheTypeList->cleanType('config');
         $this->reinitableConfig->reinit();
+
+        // Storefront pages cached before the connect rendered an empty
+        // widget block (isEnabled() was false) into both the page cache
+        // and the block_html cache — drop them so the chat widget appears
+        // without a manual cache flush.
+        $this->cacheTypeList->cleanType('full_page');
+        $this->cacheTypeList->cleanType('block_html');
     }
 
     private function moduleVersion(): string

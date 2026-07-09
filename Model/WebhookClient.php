@@ -45,7 +45,18 @@ class WebhookClient
             return false;
         }
 
-        $payload = json_encode(['events' => $events], JSON_THROW_ON_ERROR);
+        try {
+            $payload = json_encode(['events' => $events], JSON_THROW_ON_ERROR);
+        } catch (\JsonException $e) {
+            // A payload that can't be encoded (e.g. invalid UTF-8 in product
+            // data) must fail like any other send — callers expect a bool,
+            // not an exception out of the sync/CLI flow.
+            $this->lastError = 'Failed to encode webhook payload: ' . $e->getMessage();
+            $this->logger->error('Emporiqa webhook payload encoding failed', [
+                'error' => $e->getMessage(),
+            ]);
+            return false;
+        }
         $signature = hash_hmac('sha256', $payload, $secret);
 
         $curl = $this->curlFactory->create();
@@ -186,7 +197,15 @@ class WebhookClient
         }
 
         $dryRunUrl = $url . (str_contains($url, '?') ? '&' : '?') . 'dry_run=true';
-        $payload = json_encode(['events' => $events], JSON_THROW_ON_ERROR);
+        try {
+            $payload = json_encode(['events' => $events], JSON_THROW_ON_ERROR);
+        } catch (\JsonException $e) {
+            return [
+                'success' => false,
+                'error' => 'Failed to encode webhook payload: ' . $e->getMessage(),
+                'url' => $dryRunUrl,
+            ];
+        }
         $signature = hash_hmac('sha256', $payload, $secret);
 
         $curl = $this->curlFactory->create();

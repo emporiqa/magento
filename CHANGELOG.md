@@ -2,6 +2,19 @@
 
 All notable changes to the Emporiqa Magento 2 module will be documented in this file.
 
+## [1.2.1] - 2026-07-09
+
+### Security
+
+- **Full syncs can no longer delete valid remote items after a partial failure.** `sync.complete` marks items unseen in the session as deleted on the Emporiqa side, but it was sent whenever a session ID was present — so one failed batch (a transient 5xx/429, a network drop, or a 400 on one malformed product) silently wiped the remaining, still-existing items from the Emporiqa index. The admin Sync dashboard now tracks failed batches and skips session completion when any batch errored (or when nothing synced), telling the merchant to re-run the sync; the guard is also enforced **server-side** in the `emporiqa/sync/run` controller via per-session error/synced counters in the cache, so a bypassed or buggy client cannot finalize a broken session. The `emporiqa:sync:products` and `emporiqa:sync:pages` CLI commands apply the same guard (`emporiqa:sync:all` inherits it). Mirrors the Drupal module's 1.0.31 fix.
+- **Guest carts are now CSRF-protected.** All `/V1/emporiqa/cart/*` mutation routes are `anonymous` webapi resources that identify the customer purely by session cookie, so a cross-origin page could tamper with any visitor's cart via CORS-simple form POSTs (`clearCart` needed no body at all, and `addItems` decoded JSON regardless of Content-Type). The endpoints now require the `X-Emporiqa-Form-Key` header to match the same-origin `form_key` cookie (double-submit token; the widget JS mints the cookie exactly like Magento's own form-key-provider when a fully-cached page hasn't set it), and reject non-JSON content types as defense in depth. Read-only GET routes are unchanged.
+
+### Fixed
+
+- **Decimal order/cart quantities are no longer truncated.** Magento stores quantities as `decimal(12,4)`, but the `order.completed` webhook (both observers), the order-tracking response, and every cart operation cast them to `(int)` — an item sold by weight as 1.5 kg was reported (and re-added to carts) as quantity 1, and 0.5 became 0. Whole quantities remain integers; fractional ones keep their decimals.
+- **The chat widget now appears without a manual cache flush after connecting.** One-click Connect and the welcome form cleaned only the `config` cache, so storefront pages cached before the connection (with an empty widget block baked into both the full-page and block_html caches) kept serving without the widget. Both flows now clean the `full_page` and `block_html` caches too.
+- **A webhook payload that can't be JSON-encoded (e.g. invalid UTF-8 in product data) no longer throws out of `sendBatchEvents()`/`dryRun()`.** The `JsonException` escaped to sync/CLI/queue callers that expect a boolean; it is now caught and surfaced as a normal failed send with a friendly `getLastError()` reason.
+
 ## [1.2.0] - 2026-06-05
 
 ### Added

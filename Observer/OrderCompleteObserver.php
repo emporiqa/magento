@@ -60,9 +60,13 @@ class OrderCompleteObserver implements ObserverInterface
         try {
             $items = [];
             foreach ($order->getAllVisibleItems() as $item) {
+                // Magento quantities are decimal(12,4); keep whole numbers
+                // as integers but preserve fractional quantities (items
+                // sold by weight) instead of truncating them.
+                $qty = (float) $item->getQtyOrdered();
                 $items[] = [
                     'product_id' => (string) $item->getProductId(),
-                    'quantity' => (int) $item->getQtyOrdered(),
+                    'quantity' => fmod($qty, 1.0) === 0.0 ? (int) $qty : $qty,
                     // Stringify monetary fields with 4-decimal precision
                     // to preserve Magento's `decimal(12,4)` storage —
                     // casting via float introduces IEEE-754 drift on

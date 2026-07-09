@@ -73,12 +73,36 @@
     });
   }
 
+  /**
+   * Double-submit CSRF token: the server compares this header against the
+   * form_key cookie, which only same-origin code can read. Mirrors
+   * Magento's own form-key-provider: mint the cookie client-side when a
+   * fully-cached page hasn't set it yet.
+   */
+  function getFormKey() {
+    var match = document.cookie.match(/(?:^|;\s*)form_key=([^;]*)/);
+    if (match && match[1]) {
+      return decodeURIComponent(match[1]);
+    }
+    var chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+    var key = '';
+    for (var i = 0; i < 16; i++) {
+      key += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    var secure = window.location.protocol === 'https:' ? '; secure' : '';
+    document.cookie = 'form_key=' + key + '; path=/; samesite=lax' + secure;
+    return key;
+  }
+
   async function postJson(url, body) {
     return fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Emporiqa-Form-Key': getFormKey()
+      },
       credentials: 'same-origin',
-      body: body ? JSON.stringify(body) : undefined
+      body: JSON.stringify(body || {})
     });
   }
 

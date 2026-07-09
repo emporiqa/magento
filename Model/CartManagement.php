@@ -50,6 +50,10 @@ class CartManagement implements CartManagementInterface
 
     public function addItems(): array
     {
+        if ($error = $this->validateMutationRequest()) {
+            return $error;
+        }
+
         $body = $this->getJsonBody();
         $items = $body['items'] ?? [];
 
@@ -67,7 +71,12 @@ class CartManagement implements CartManagementInterface
                     continue;
                 }
 
-                $quantity = max(1, (int) ($item['quantity'] ?? 1));
+                // Preserve fractional quantities (items sold by weight);
+                // Magento's qty column is decimal(12,4).
+                $quantity = (float) ($item['quantity'] ?? 1);
+                if ($quantity <= 0) {
+                    $quantity = 1.0;
+                }
                 $this->addProductToQuote($quote, $entityId, $quantity);
             }
 
@@ -94,6 +103,10 @@ class CartManagement implements CartManagementInterface
 
     public function updateItem(): array
     {
+        if ($error = $this->validateMutationRequest()) {
+            return $error;
+        }
+
         $body = $this->getJsonBody();
         $variationId = $this->extractEntityId($body['variation_id'] ?? null);
         $quantity = $body['quantity'] ?? null;
@@ -110,7 +123,11 @@ class CartManagement implements CartManagementInterface
                 return ['success' => false, 'error' => 'Item not found in cart'];
             }
 
-            $newQty = max(1, (int) $quantity);
+            // Preserve fractional quantities; only guard against zero/negative.
+            $newQty = (float) $quantity;
+            if ($newQty <= 0) {
+                $newQty = 1.0;
+            }
             $quoteItem->setQty($newQty);
             $quote->collectTotals();
             $this->cartRepository->save($quote);
@@ -135,6 +152,10 @@ class CartManagement implements CartManagementInterface
 
     public function removeItem(): array
     {
+        if ($error = $this->validateMutationRequest()) {
+            return $error;
+        }
+
         $body = $this->getJsonBody();
         $variationId = $this->extractEntityId($body['variation_id'] ?? null);
 
@@ -174,6 +195,10 @@ class CartManagement implements CartManagementInterface
 
     public function clearCart(): array
     {
+        if ($error = $this->validateMutationRequest()) {
+            return $error;
+        }
+
         try {
             $quote = $this->checkoutSession->getQuote();
 
@@ -219,7 +244,7 @@ class CartManagement implements CartManagementInterface
      * Resolve product ID (could be "product-{id}" or "variation-{id}" from Emporiqa)
      * and add to quote. For configurable product children, resolves super_attribute.
      */
-    private function addProductToQuote(Quote $quote, int $productId, int $quantity): void
+    private function addProductToQuote(Quote $quote, int $productId, float $quantity): void
     {
         $storeId = (int) $this->storeManager->getStore()->getId();
         $product = $this->productRepository->getById($productId, false, $storeId);
@@ -291,7 +316,10 @@ class CartManagement implements CartManagementInterface
 
         foreach ($quote->getAllVisibleItems() as $quoteItem) {
             $product = $quoteItem->getProduct();
-            $qty = (int) $quoteItem->getQty();
+            // Keep whole quantities as integers but preserve fractional
+            // ones (decimal-qty products) instead of truncating 1.5 -> 1.
+            $qty = (float) $quoteItem->getQty();
+            $qty = fmod($qty, 1.0) === 0.0 ? (int) $qty : $qty;
 
             $imageUrl = null;
             if ($product) {
@@ -319,6 +347,8 @@ class CartManagement implements CartManagementInterface
 
             $itemCount += $qty;
         }
+
+        $itemCount = fmod((float) $itemCount, 1.0) === 0.0 ? (int) $itemCount : $itemCount;
 
         return [
             'items' => $items,
@@ -354,6 +384,36 @@ class CartManagement implements CartManagementInterface
                 return null;
             }
         }
+        return null;
+    }
+
+    /**
+     * CSRF guard for the cart mutation endpoints, which identify the
+     * customer purely by session cookie on an anonymous webapi resource.
+     *
+     * Double-submit token: the widget JS echoes the same-origin `form_key`
+     * cookie in the X-Emporiqa-Form-Key header. A cross-origin page can
+     * neither read nor set that cookie, and the custom header (like the
+     * application/json content type, rejected first as defense in depth —
+     * HTML forms can't send either) forces a CORS preflight that Magento
+     * does not approve for foreign origins.
+     *
+     * @return array{success: false, error: string}|null Error payload, or null when the request is legitimate.
+     */
+    private function validateMutationRequest(): ?array
+    {
+        $contentType = (string) $this->request->getHeader('Content-Type');
+        if (stripos($contentType, 'application/json') === false) {
+            return ['success' => false, 'error' => 'Unsupported content type'];
+        }
+
+        $headerKey = (string) $this->request->getHeader('X-Emporiqa-Form-Key');
+        $cookieKey = (string) $this->request->getCookie('form_key', '');
+
+        if ($headerKey === '' || $cookieKey === '' || !hash_equals($cookieKey, $headerKey)) {
+            return ['success' => false, 'error' => 'Invalid or missing CSRF token'];
+        }
+
         return null;
     }
 

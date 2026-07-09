@@ -192,7 +192,19 @@ class SyncProductsCommand extends Command
         }
 
         if ($sessionId && !$dryRun) {
-            if ($this->webhookClient->completeSyncSession($sessionId, 'products')) {
+            // sync.complete marks items unseen in this session as deleted on
+            // the Emporiqa side — never send it when batches failed, or the
+            // products from the failed batches would be wiped from the
+            // remote index.
+            if ($errorCount > 0) {
+                $output->writeln(
+                    '<comment>Sync session was not finalized because errors occurred: '
+                    . 'items missing from this sync were NOT removed from Emporiqa. '
+                    . 'Re-run the sync after resolving the errors.</comment>'
+                );
+            } elseif ($successCount === 0) {
+                $output->writeln('<comment>Sync session was not finalized because no events were sent.</comment>');
+            } elseif ($this->webhookClient->completeSyncSession($sessionId, 'products')) {
                 $output->writeln(sprintf('Completed sync session: %s', $sessionId));
             } else {
                 $reason = $this->webhookClient->getLastError();

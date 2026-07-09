@@ -168,7 +168,17 @@ class SyncPagesCommand extends Command
         }
 
         if ($sessionId && !$dryRun) {
-            if ($this->webhookClient->completeSyncSession($sessionId, 'pages')) {
+            // Same guard as the product path: never finalize a session with
+            // failed batches, or the unseen pages would be deleted remotely.
+            if ($errorCount > 0) {
+                $output->writeln(
+                    '<comment>Sync session was not finalized because errors occurred: '
+                    . 'items missing from this sync were NOT removed from Emporiqa. '
+                    . 'Re-run the sync after resolving the errors.</comment>'
+                );
+            } elseif ($successCount === 0) {
+                $output->writeln('<comment>Sync session was not finalized because no events were sent.</comment>');
+            } elseif ($this->webhookClient->completeSyncSession($sessionId, 'pages')) {
                 $output->writeln(sprintf('Completed sync session: %s', $sessionId));
             } else {
                 $reason = $this->webhookClient->getLastError();

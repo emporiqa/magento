@@ -61,10 +61,14 @@ class OrderTracking implements OrderTrackingInterface
 
             $items = [];
             foreach ($order->getAllVisibleItems() as $item) {
+                // Magento quantities are decimal(12,4); keep whole numbers
+                // as integers but preserve fractional quantities (items
+                // sold by weight) instead of truncating them.
+                $qty = (float) $item->getQtyOrdered();
                 $items[] = [
                     'name' => $item->getName(),
                     'sku' => $item->getSku(),
-                    'quantity' => (int) $item->getQtyOrdered(),
+                    'quantity' => fmod($qty, 1.0) === 0.0 ? (int) $qty : $qty,
                     'price' => (float) $item->getPrice(),
                 ];
             }

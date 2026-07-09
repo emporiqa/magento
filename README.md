@@ -323,12 +323,17 @@ The module provides REST endpoints for in-chat cart operations. The chat widget'
 
 All endpoints use same-origin session cookies for identity. No API tokens needed.
 
+The POST (mutation) endpoints are CSRF-protected with a double-submit token: send `Content-Type: application/json` and an `X-Emporiqa-Form-Key` header whose value matches the request's `form_key` cookie. The chat widget's cart handler does this automatically; only same-origin code can read the cookie, so cross-origin pages cannot forge cart mutations.
+
 ### Request Examples
 
 **Add to cart:**
 
 ```json
 POST /rest/V1/emporiqa/cart/add
+Content-Type: application/json
+X-Emporiqa-Form-Key: <value of the form_key cookie>
+
 {
   "items": [
     {"variation_id": "42", "quantity": 2}

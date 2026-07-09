@@ -338,6 +338,28 @@ class WebhookClientTest extends TestCase
         $this->assertStringContainsString('Bad Gateway', $reason);
     }
 
+    public function testSendBatchEventsReturnsFalseOnUnencodablePayload(): void
+    {
+        // Invalid UTF-8 in product data must fail like any other send —
+        // callers expect a bool, not a JsonException out of the sync flow.
+        $this->curl->expects($this->never())->method('post');
+
+        $events = [['type' => 'product.updated', 'data' => ['name' => "\xB1\x31"]]];
+        $this->assertFalse($this->webhookClient->sendBatchEvents($events));
+        $this->assertStringContainsString('encode', (string) $this->webhookClient->getLastError());
+    }
+
+    public function testDryRunReturnsErrorOnUnencodablePayload(): void
+    {
+        $this->curl->expects($this->never())->method('post');
+
+        $events = [['type' => 'product.created', 'data' => ['name' => "\xB1\x31"]]];
+        $result = $this->webhookClient->dryRun($events);
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('encode', $result['error']);
+    }
+
     public function testBuildFriendlyErrorExtractsErrorsArrayFirstItem(): void
     {
         $msg = $this->webhookClient->buildFriendlyError(400, '{"errors":["sku is required","price must be positive"]}');

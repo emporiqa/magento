@@ -69,6 +69,13 @@ class Save extends Action implements HttpPostActionInterface
         $this->cacheTypeList->cleanType('config');
         $this->reinitableConfig->reinit();
 
+        // Enabled store views decide where the widget renders; cached
+        // storefront pages (and the cached empty widget block) predate
+        // this choice, so drop them or the widget stays missing until a
+        // manual cache flush.
+        $this->cacheTypeList->cleanType('full_page');
+        $this->cacheTypeList->cleanType('block_html');
+
         /** @var Redirect $redirect */
         $redirect = $this->resultFactory->create(ResultFactory::TYPE_REDIRECT);
         return $redirect->setPath('emporiqa/connect/initiate');
