@@ -31,7 +31,7 @@
                 <field id="order_tracking_url" translate="label comment" type="text" sortOrder="50" showInDefault="1" showInWebsite="0" showInStore="0">
                     <label>Order Tracking URL</label>
                     <frontend_model>Emporiqa\ChatAssistant\Block\Adminhtml\System\Config\OrderTrackingUrl</frontend_model>
-                    <comment><![CDATA[Copy this URL into your <a href="https://emporiqa.com/platform/store-settings/?tab=integration#order-tracking" target="_blank">Emporiqa dashboard under Settings &rarr; Store Integration &rarr; Order Tracking</a>.]]></comment>
+                    <comment><![CDATA[Copy this URL into your <a href="https://emporiqa.com/platform/store-settings/?tab=integration#order-tracking" target="_blank">Emporiqa dashboard under Settings &rarr; Integration &rarr; Order tracking</a>.]]></comment>
                 </field>
             </group>
             <group id="manual_credentials" translate="label comment" type="text" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0">
@@ -41,14 +41,14 @@
                     <label>Store ID</label>
                     <config_path>emporiqa/general/store_id</config_path>
                     <frontend_model>Emporiqa\ChatAssistant\Block\Adminhtml\System\Config\NoAutocomplete</frontend_model>
-                    <comment><![CDATA[Your Emporiqa Store ID. Find it in your <a href="https://emporiqa.com/platform/store-settings/?tab=integration#integration-overview" target="_blank">Emporiqa dashboard under Settings &rarr; Store Integration</a>.]]></comment>
+                    <comment><![CDATA[Your Emporiqa Store ID. Find it in your <a href="https://emporiqa.com/platform/store-settings/?tab=integration#integration-overview" target="_blank">Emporiqa dashboard under Settings &rarr; Integration</a>.]]></comment>
                 </field>
                 <field id="webhook_secret" translate="label comment" type="obscure" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0">
                     <label>Connection Secret</label>
                     <config_path>emporiqa/general/webhook_secret</config_path>
                     <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
                     <frontend_model>Emporiqa\ChatAssistant\Block\Adminhtml\System\Config\NoAutocomplete</frontend_model>
-                    <comment><![CDATA[Your connection secret for HMAC signing. Find it in your <a href="https://emporiqa.com/platform/store-settings/?tab=integration#integration-overview" target="_blank">Emporiqa dashboard under Settings &rarr; Store Integration</a>.]]></comment>
+                    <comment><![CDATA[Your connection secret for HMAC signing. Find it in your <a href="https://emporiqa.com/platform/store-settings/?tab=integration#integration-overview" target="_blank">Emporiqa dashboard under Settings &rarr; Integration</a>.]]></comment>
                 </field>
             </group>
             <group id="advanced" translate="label" type="text" sortOrder="40" showInDefault="1" showInWebsite="0" showInStore="0">
@@ -64,6 +64,12 @@
                     <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
                     <config_path>emporiqa/sync/sync_pages</config_path>
                     <comment>Enabled by default. Disable only if you want to stop sending CMS page changes to Emporiqa.</comment>
+                </field>
+                <field id="delta_sync" translate="label comment" type="select" sortOrder="30" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Catch Changes from Imports</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <config_path>emporiqa/sync/delta_sync</config_path>
+                    <comment>Turn on if products change through imports, ERP or PIM integrations, or direct database updates. Magento's product save events don't fire for those, so every 5 minutes Emporiqa also sends products whose "updated at" date changed. Products saved normally may be sent twice, which is harmless.</comment>
                 </field>
                 <field id="webhook_url" translate="label comment" type="text" sortOrder="40" showInDefault="1" showInWebsite="0" showInStore="0">
                     <label>Webhook URL</label>

@@ -11,4 +11,15 @@
               handler="Emporiqa\ChatAssistant\Model\Queue\StockSyncConsumer::process"
               connection="db"
               maxMessages="50"/>
+    <!-- One message is a chunk of up to 50 products; a big catalog is thousands of them. -->
+    <consumer name="emporiqa.sync.full.consumer"
+              queue="emporiqa.sync.full.queue"
+              handler="Emporiqa\ChatAssistant\Model\Queue\FullSyncConsumer::process"
+              connection="db"
+              maxMessages="200"/>
+    <consumer name="emporiqa.sync.live.consumer"
+              queue="emporiqa.sync.live.queue"
+              handler="Emporiqa\ChatAssistant\Model\Queue\LiveSyncConsumer::process"
+              connection="db"
+              maxMessages="1000"/>
 </config>

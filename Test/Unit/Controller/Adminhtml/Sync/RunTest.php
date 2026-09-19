@@ -5,40 +5,28 @@ declare(strict_types=1);
 namespace Emporiqa\ChatAssistant\Test\Unit\Controller\Adminhtml\Sync;
 
 use Emporiqa\ChatAssistant\Controller\Adminhtml\Sync\Run;
-use Emporiqa\ChatAssistant\Model\Config;
-use Emporiqa\ChatAssistant\Model\PageFormatter;
-use Emporiqa\ChatAssistant\Model\ProductFormatter;
-use Emporiqa\ChatAssistant\Model\WebhookClient;
+use Emporiqa\ChatAssistant\Model\Sync\FullSyncService;
+use Emporiqa\ChatAssistant\Model\Sync\QueueDrainer;
+use Emporiqa\ChatAssistant\Model\Sync\RunTracker;
 use Magento\Backend\App\Action\Context;
-use Magento\Catalog\Model\Product;
-use Magento\Catalog\Model\ResourceModel\Product\Collection as ProductCollection;
-use Magento\Catalog\Model\ResourceModel\Product\CollectionFactory as ProductCollectionFactory;
-use Magento\Cms\Model\ResourceModel\Page\CollectionFactory as PageCollectionFactory;
-use Magento\Framework\App\CacheInterface;
 use Magento\Framework\App\RequestInterface;
 use Magento\Framework\Controller\Result\Json;
 use Magento\Framework\Controller\Result\JsonFactory;
+use Magento\Framework\Exception\LocalizedException;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
-/**
- * Locks in the sync.complete data-loss guard: completing a session tells
- * Emporiqa to delete every item not seen during the session, so the
- * controller must refuse to finalize a session with failed batches (or
- * with nothing synced) — even if the driving JS asks it to.
- */
 class RunTest extends TestCase
 {
     private Run $controller;
-    private WebhookClient&MockObject $webhookClient;
-    private ProductFormatter&MockObject $productFormatter;
-    private ProductCollectionFactory&MockObject $productCollectionFactory;
+    private FullSyncService&MockObject $fullSyncService;
+    private QueueDrainer&MockObject $queueDrainer;
 
     /** @var array<string, mixed> */
     private array $requestParams = [];
 
-    /** @var array<int, array<string, mixed>> */
-    private array $responses = [];
+    /** @var array<string, mixed> */
+    private array $response = [];
 
     protected function setUp(): void
     {
@@ -50,178 +38,91 @@ class RunTest extends TestCase
         $context = $this->createMock(Context::class);
         $context->method('getRequest')->willReturn($request);
 
-        $config = $this->createMock(Config::class);
-        $config->method('getBatchSize')->willReturn(100);
-
-        $this->webhookClient = $this->createMock(WebhookClient::class);
-        $this->productFormatter = $this->createMock(ProductFormatter::class);
-        $this->productCollectionFactory = $this->createMock(ProductCollectionFactory::class);
-
         $json = $this->createMock(Json::class);
         $json->method('setData')->willReturnCallback(function (array $data) use ($json) {
-            $this->responses[] = $data;
+            $this->response = $data;
             return $json;
         });
         $jsonFactory = $this->createMock(JsonFactory::class);
         $jsonFactory->method('create')->willReturn($json);
 
-        // In-memory cache so batch and complete steps share session counters
-        // the way separate HTTP requests share the real cache backend.
-        $cache = new class implements CacheInterface {
-            /** @var array<string, string> */
-            private array $storage = [];
+        $this->fullSyncService = $this->createMock(FullSyncService::class);
+        $this->queueDrainer = $this->createMock(QueueDrainer::class);
 
-            public function getFrontend()
-            {
-                return null;
-            }
-
-            public function load($identifier)
-            {
-                return $this->storage[$identifier] ?? false;
-            }
-
-            public function save($data, $identifier, $tags = [], $lifeTime = null)
-            {
-                $this->storage[$identifier] = $data;
-                return true;
-            }
-
-            public function remove($identifier)
-            {
-                unset($this->storage[$identifier]);
-                return true;
-            }
-
-            public function clean($tags = [])
-            {
-                $this->storage = [];
-                return true;
-            }
-        };
-
-        $this->controller = new Run(
-            $context,
-            $config,
-            $this->webhookClient,
-            $this->productFormatter,
-            $this->createMock(PageFormatter::class),
-            $this->productCollectionFactory,
-            $this->createMock(PageCollectionFactory::class),
-            $jsonFactory,
-            $cache,
-        );
+        $this->controller = new Run($context, $this->fullSyncService, $this->queueDrainer, $jsonFactory);
     }
 
-    /**
-     * @param array<string, mixed> $params
-     * @return array<string, mixed>
-     */
-    private function runStep(array $params): array
+    public function testStartQueuesTheSync(): void
     {
-        $this->requestParams = $params;
+        $this->requestParams = ['step' => 'start', 'entity' => 'products'];
+        $this->fullSyncService->expects($this->once())
+            ->method('start')
+            ->with('products')
+            ->willReturn(['status' => 'running', 'chunks' => 3]);
+
         $this->controller->execute();
-        return end($this->responses) ?: [];
+
+        $this->assertTrue($this->response['success']);
+        $this->assertSame('running', $this->response['status']['status']);
     }
 
-    private function givenOneProductBatch(): void
+    public function testStartFailureIsReportedNotThrown(): void
     {
-        $collection = $this->createMock(ProductCollection::class);
-        $collection->method('getIterator')->willReturn(
-            new \ArrayIterator([$this->createMock(Product::class)])
+        $this->requestParams = ['step' => 'start', 'entity' => 'pages'];
+        $this->fullSyncService->method('start')->willThrowException(
+            new LocalizedException(__('A page sync is already running.'))
         );
-        $this->productCollectionFactory->method('create')->willReturn($collection);
-        $this->productFormatter->method('format')->willReturn([
-            ['type' => 'product.updated', 'data' => ['identification_number' => 'product-1']],
-        ]);
+
+        $this->controller->execute();
+
+        $this->assertFalse($this->response['success']);
+        $this->assertStringContainsString('already running', $this->response['error']);
     }
 
-    public function testCompleteIsSkippedAfterFailedBatch(): void
+    public function testStatusWithDrainProcessesOneQueuedChunk(): void
     {
-        $this->givenOneProductBatch();
-        $this->webhookClient->method('sendBatchEvents')->willReturn(false);
-        $this->webhookClient->expects($this->never())->method('completeSyncSession');
+        $this->requestParams = ['step' => 'status', 'entity' => 'products', 'drain' => '1'];
+        $this->queueDrainer->expects($this->once())
+            ->method('processOne')
+            ->with(RunTracker::FULL_QUEUE, $this->lessThanOrEqual(30), $this->anything())
+            ->willReturn(['processed' => true, 'retry_after' => 60, 'error' => null]);
+        $this->fullSyncService->method('getStatus')->willReturn(['status' => 'running']);
 
-        $batch = $this->runStep([
-            'step' => 'batch',
-            'entity' => 'products',
-            'session_id' => 'products-abc',
-            'offset' => 0,
-        ]);
-        $this->assertFalse($batch['success']);
+        $this->controller->execute();
 
-        $complete = $this->runStep([
-            'step' => 'complete',
-            'entity' => 'products',
-            'session_id' => 'products-abc',
-        ]);
-        $this->assertFalse($complete['success']);
-        $this->assertTrue($complete['completion_skipped']);
-        $this->assertStringContainsString('NOT removed from Emporiqa', $complete['error']);
+        $this->assertTrue($this->response['processed']);
+        $this->assertSame(60, $this->response['retry_after']);
     }
 
-    public function testCompleteIsSentWhenAllBatchesSucceeded(): void
+    public function testStatusWithoutDrainOnlyReports(): void
     {
-        $this->givenOneProductBatch();
-        $this->webhookClient->method('sendBatchEvents')->willReturn(true);
-        $this->webhookClient->expects($this->once())->method('completeSyncSession')
-            ->with('products-abc', 'products')
-            ->willReturn(true);
+        $this->requestParams = ['step' => 'status', 'entity' => 'products'];
+        $this->queueDrainer->expects($this->never())->method('processOne');
+        $this->fullSyncService->method('getStatus')->willReturn(['status' => 'completed']);
 
-        $this->runStep([
-            'step' => 'batch',
-            'entity' => 'products',
-            'session_id' => 'products-abc',
-            'offset' => 0,
-        ]);
-        $complete = $this->runStep([
-            'step' => 'complete',
-            'entity' => 'products',
-            'session_id' => 'products-abc',
-        ]);
-        $this->assertTrue($complete['success']);
+        $this->controller->execute();
+
+        $this->assertSame('completed', $this->response['status']['status']);
     }
 
-    public function testCompleteIsSkippedWhenNothingWasSynced(): void
+    public function testCancel(): void
     {
-        $this->webhookClient->expects($this->never())->method('completeSyncSession');
+        $this->requestParams = ['step' => 'cancel', 'entity' => 'products'];
+        $this->fullSyncService->expects($this->once())->method('cancel')->with('products')
+            ->willReturn(['status' => 'cancelled']);
 
-        $complete = $this->runStep([
-            'step' => 'complete',
-            'entity' => 'products',
-            'session_id' => 'products-abc',
-        ]);
-        $this->assertFalse($complete['success']);
-        $this->assertTrue($complete['completion_skipped']);
+        $this->controller->execute();
+
+        $this->assertSame('cancelled', $this->response['status']['status']);
     }
 
-    public function testCompleteWithoutSessionOnlyReleasesLock(): void
+    public function testRejectsUnknownEntity(): void
     {
-        $this->webhookClient->expects($this->never())->method('completeSyncSession');
+        $this->requestParams = ['step' => 'start', 'entity' => 'orders'];
+        $this->fullSyncService->expects($this->never())->method('start');
 
-        $complete = $this->runStep(['step' => 'complete', 'entity' => 'products']);
-        $this->assertTrue($complete['success']);
-    }
+        $this->controller->execute();
 
-    public function testExceptionDuringBatchCountsAsFailedBatch(): void
-    {
-        $this->givenOneProductBatch();
-        $this->webhookClient->method('sendBatchEvents')
-            ->willThrowException(new \RuntimeException('formatter exploded'));
-        $this->webhookClient->expects($this->never())->method('completeSyncSession');
-
-        $this->runStep([
-            'step' => 'batch',
-            'entity' => 'products',
-            'session_id' => 'products-abc',
-            'offset' => 0,
-        ]);
-        $complete = $this->runStep([
-            'step' => 'complete',
-            'entity' => 'products',
-            'session_id' => 'products-abc',
-        ]);
-        $this->assertFalse($complete['success']);
-        $this->assertTrue($complete['completion_skipped']);
+        $this->assertFalse($this->response['success']);
     }
 }

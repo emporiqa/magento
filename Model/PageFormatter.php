@@ -7,12 +7,18 @@ namespace Emporiqa\ChatAssistant\Model;
 use Magento\Cms\Api\Data\PageInterface;
 use Magento\Cms\Api\PageRepositoryInterface;
 use Magento\Cms\Model\Template\FilterProvider;
+use Magento\Framework\App\Area;
+use Magento\Framework\App\State;
+use Magento\Framework\Exception\LocalizedException;
 use Magento\Store\Model\App\Emulation;
 use Magento\Store\Model\StoreManagerInterface;
 use Psr\Log\LoggerInterface;
 
 class PageFormatter
 {
+    /** Store views that failed to format, counted across this instance's lifetime. */
+    private int $formatErrorCount = 0;
+
     public function __construct(
         private Config $config,
         private StoreManagerInterface $storeManager,
@@ -20,6 +26,7 @@ class PageFormatter
         private Emulation $emulation,
         private FilterProvider $filterProvider,
         private LoggerInterface $logger,
+        private State $appState,
     ) {}
 
     /**
@@ -76,9 +83,7 @@ class PageFormatter
 
                     $titles[$language] = $storePage->getTitle();
 
-                    // Resolve {{block}}, {{widget}}, {{store}}, {{media}} directives
-                    $rawContent = $storePage->getContent() ?? '';
-                    $renderedContent = $this->filterProvider->getPageFilter()->filter($rawContent);
+                    $renderedContent = $this->renderAsStorefront((string) ($storePage->getContent() ?? ''));
                     $contents[$language] = $this->stripHtmlForText($renderedContent);
 
                     $store = $this->storeManager->getStore($storeId);
@@ -86,6 +91,7 @@ class PageFormatter
                     $identifier = $storePage->getIdentifier();
                     $links[$language] = $baseUrl . '/' . ltrim($identifier, '/');
                 } catch (\Throwable $e) {
+                    $this->formatErrorCount++;
                     $this->logger->error('Failed to format page for store view', [
                         'page_id' => $pageId,
                         'store_id' => $storeId,
@@ -121,6 +127,54 @@ class PageFormatter
                 ],
             ],
         ];
+    }
+
+    /**
+     * Render {{widget}}, {{block}}, {{store}}, {{media}} directives and Page
+     * Builder content the way the storefront does.
+     *
+     * Widget templates exist only in the frontend area. Rendered from the
+     * admin, the CLI or a queue consumer, a widget can't find its template,
+     * and Magento's filter then replaces the page's WHOLE content with an
+     * error message (developer mode) or "We're sorry, an error has occurred
+     * while generating this content." (production). So render in the
+     * frontend area, and treat that error output as a failure rather than
+     * sending it as the page content.
+     *
+     * @throws \RuntimeException When the content could not be rendered
+     */
+    private function renderAsStorefront(string $content): string
+    {
+        if ($content === '') {
+            return '';
+        }
+
+        $render = fn (): string => (string) $this->filterProvider->getPageFilter()->filter($content);
+        try {
+            $area = $this->appState->getAreaCode();
+        } catch (LocalizedException $e) {
+            $area = null;
+        }
+        $rendered = $area === Area::AREA_FRONTEND
+            ? $render()
+            : $this->appState->emulateAreaCode(Area::AREA_FRONTEND, $render);
+
+        if (str_starts_with($rendered, 'Error filtering template')
+            || $rendered === (string) __("We're sorry, an error has occurred while generating this content.")
+        ) {
+            throw new \RuntimeException('Rendering the page content failed: ' . mb_substr($rendered, 0, 300));
+        }
+
+        return $rendered;
+    }
+
+    /**
+     * How many store-view formatting errors this instance has swallowed so
+     * far; see ProductFormatter::getFormatErrorCount().
+     */
+    public function getFormatErrorCount(): int
+    {
+        return $this->formatErrorCount;
     }
 
     /**

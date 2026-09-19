@@ -12,45 +12,48 @@ use Symfony\Component\Console\Output\OutputInterface;
 
 class SyncAllCommand extends Command
 {
+    private const PASS_THROUGH_FLAGS = ['async', 'status', 'cancel', 'dry-run'];
+
     protected function configure(): void
     {
         $this->setName('emporiqa:sync:all')
             ->setDescription('Sync all products and CMS pages to Emporiqa')
-            ->addOption('batch-size', 'b', InputOption::VALUE_REQUIRED, 'Number of events per batch')
-            ->addOption('dry-run', null, InputOption::VALUE_NONE, 'Do not actually send webhooks');
+            ->addOption('async', null, InputOption::VALUE_NONE, 'Queue both syncs and exit')
+            ->addOption('status', null, InputOption::VALUE_NONE, 'Show the current or last sync of each and exit')
+            ->addOption('cancel', null, InputOption::VALUE_NONE, 'Cancel the running syncs')
+            ->addOption('dry-run', null, InputOption::VALUE_NONE, 'Format everything without sending anything')
+            ->addOption(
+                'batch-size',
+                'b',
+                InputOption::VALUE_REQUIRED,
+                'Deprecated and ignored: set Batch Size in Stores > Configuration > Emporiqa'
+            );
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
-        $output->writeln('<info>=== Emporiqa Full Sync ===</info>');
-        $output->writeln('');
-
         $options = [];
-        if ($input->getOption('batch-size')) {
+        foreach (self::PASS_THROUGH_FLAGS as $flag) {
+            if ($input->getOption($flag)) {
+                $options['--' . $flag] = true;
+            }
+        }
+        if ($input->getOption('batch-size') !== null) {
             $options['--batch-size'] = $input->getOption('batch-size');
         }
-        if ($input->getOption('dry-run')) {
-            $options['--dry-run'] = true;
-        }
 
-        // Sync products
         $output->writeln('<info>--- Products ---</info>');
-        $productsCommand = $this->getApplication()->find('emporiqa:sync:products');
-        $productsResult = $productsCommand->run(new ArrayInput($options), $output);
+        $productsResult = $this->getApplication()->find('emporiqa:sync:products')
+            ->run(new ArrayInput($options), $output);
         $output->writeln('');
 
-        // Sync pages
         $output->writeln('<info>--- CMS Pages ---</info>');
-        $pagesCommand = $this->getApplication()->find('emporiqa:sync:pages');
-        $pagesResult = $pagesCommand->run(new ArrayInput($options), $output);
+        $pagesResult = $this->getApplication()->find('emporiqa:sync:pages')
+            ->run(new ArrayInput($options), $output);
         $output->writeln('');
 
-        if ($productsResult === Command::SUCCESS && $pagesResult === Command::SUCCESS) {
-            $output->writeln('<info>Full sync completed successfully!</info>');
-            return Command::SUCCESS;
-        }
-
-        $output->writeln('<comment>Full sync completed with some errors.</comment>');
-        return Command::FAILURE;
+        return $productsResult === Command::SUCCESS && $pagesResult === Command::SUCCESS
+            ? Command::SUCCESS
+            : Command::FAILURE;
     }
 }

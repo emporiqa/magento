@@ -1,10 +1,21 @@
 <?xml version="1.0"?>
+<!--
+ ~ Every Emporiqa topic is pinned to Magento's MySQL queue ("db"). Full-sync
+ ~ progress is read from the queue tables, so emporiqa.sync.full must stay on
+ ~ "db" even when the store routes other topics to RabbitMQ.
+ -->
 <config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="urn:magento:framework-message-queue:etc/publisher.xsd">
     <publisher topic="emporiqa.webhook.send">
         <connection name="db" exchange="emporiqa.webhook.exchange"/>
     </publisher>
     <publisher topic="emporiqa.stock.sync">
+        <connection name="db" exchange="emporiqa.webhook.exchange"/>
+    </publisher>
+    <publisher topic="emporiqa.sync.full">
+        <connection name="db" exchange="emporiqa.webhook.exchange"/>
+    </publisher>
+    <publisher topic="emporiqa.sync.live">
         <connection name="db" exchange="emporiqa.webhook.exchange"/>
     </publisher>
 </config>

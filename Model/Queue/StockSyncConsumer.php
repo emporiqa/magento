@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Emporiqa\ChatAssistant\Model\Queue;
 
 use Emporiqa\ChatAssistant\Model\StockSyncService;
+use Emporiqa\ChatAssistant\Model\Sync\CacheCleaner;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -20,6 +21,7 @@ class StockSyncConsumer
     public function __construct(
         private StockSyncService $stockSyncService,
         private LoggerInterface $logger,
+        private CacheCleaner $cacheCleaner,
     ) {}
 
     public function process(string $message): void
@@ -37,6 +39,8 @@ class StockSyncConsumer
             return;
         }
 
+        // The consumer process outlives many messages; read stock fresh.
+        $this->cacheCleaner->clean();
         $this->stockSyncService->syncAvailabilityByProductIds($productIds);
     }
 }

@@ -6,6 +6,7 @@ namespace Emporiqa\ChatAssistant\Test\Unit\Model\Queue;
 
 use Emporiqa\ChatAssistant\Model\Queue\StockSyncConsumer;
 use Emporiqa\ChatAssistant\Model\StockSyncService;
+use Emporiqa\ChatAssistant\Model\Sync\CacheCleaner;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
@@ -24,6 +25,7 @@ class StockSyncConsumerTest extends TestCase
         $this->consumer = new StockSyncConsumer(
             $this->stockSyncService,
             $this->logger,
+            $this->createMock(CacheCleaner::class),
         );
     }
 

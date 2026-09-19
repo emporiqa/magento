@@ -5,12 +5,10 @@ declare(strict_types=1);
 namespace Emporiqa\ChatAssistant\Test\Unit\Observer;
 
 use Emporiqa\ChatAssistant\Model\Config;
-use Emporiqa\ChatAssistant\Model\ProductFormatter;
 use Emporiqa\ChatAssistant\Model\ProductSyncRegistry;
-use Emporiqa\ChatAssistant\Model\Queue\WebhookPublisher;
+use Emporiqa\ChatAssistant\Model\Queue\SyncPublisher;
 use Emporiqa\ChatAssistant\Observer\ProductSaveObserver;
 use Magento\Catalog\Model\Product;
-use Magento\Catalog\Model\Product\Attribute\Source\Status;
 use Magento\Framework\Event;
 use Magento\Framework\Event\Observer;
 use PHPUnit\Framework\MockObject\MockObject;
@@ -21,23 +19,20 @@ class ProductSaveObserverTest extends TestCase
 {
     private ProductSaveObserver $productSaveObserver;
     private Config&MockObject $config;
-    private ProductFormatter&MockObject $productFormatter;
-    private WebhookPublisher&MockObject $webhookPublisher;
+    private SyncPublisher&MockObject $syncPublisher;
     private LoggerInterface&MockObject $logger;
     private ProductSyncRegistry $syncRegistry;
 
     protected function setUp(): void
     {
         $this->config = $this->createMock(Config::class);
-        $this->productFormatter = $this->createMock(ProductFormatter::class);
-        $this->webhookPublisher = $this->createMock(WebhookPublisher::class);
+        $this->syncPublisher = $this->createMock(SyncPublisher::class);
         $this->logger = $this->createMock(LoggerInterface::class);
         $this->syncRegistry = new ProductSyncRegistry();
 
         $this->productSaveObserver = new ProductSaveObserver(
             $this->config,
-            $this->productFormatter,
-            $this->webhookPublisher,
+            $this->syncPublisher,
             $this->logger,
             $this->syncRegistry,
         );
@@ -46,85 +41,71 @@ class ProductSaveObserverTest extends TestCase
     public function testSkipsWhenDisabled(): void
     {
         $this->config->method('isEnabled')->willReturn(false);
-        $this->productFormatter->expects($this->never())->method('format');
+        $this->syncPublisher->expects($this->never())->method('publishLive');
 
-        $observer = $this->createObserverWithProduct();
-        $this->productSaveObserver->execute($observer);
+        $this->productSaveObserver->execute($this->createObserverWithProduct());
     }
 
     public function testSkipsWhenProductSyncDisabled(): void
     {
         $this->config->method('isEnabled')->willReturn(true);
         $this->config->method('isSyncProductsEnabled')->willReturn(false);
-        $this->productFormatter->expects($this->never())->method('format');
+        $this->syncPublisher->expects($this->never())->method('publishLive');
 
-        $observer = $this->createObserverWithProduct();
-        $this->productSaveObserver->execute($observer);
+        $this->productSaveObserver->execute($this->createObserverWithProduct());
     }
 
-    public function testFormatsAndPublishesEnabledProduct(): void
+    public function testQueuesProductIdInsteadOfFormatting(): void
     {
-        $this->config->method('isEnabled')->willReturn(true);
-        $this->config->method('isSyncProductsEnabled')->willReturn(true);
+        $this->enableSync();
 
-        $events = [
-            ['type' => 'product.updated', 'data' => ['identification_number' => 'product-1']],
-        ];
+        $this->syncPublisher->expects($this->once())
+            ->method('publishLive')
+            ->with('products', [42], false);
 
-        $this->productFormatter->expects($this->once())
-            ->method('format')
-            ->willReturn($events);
+        $this->productSaveObserver->execute($this->createObserverWithProduct());
 
-        $this->webhookPublisher->expects($this->once())
-            ->method('publish')
-            ->with($events);
-
-        $observer = $this->createObserverWithProduct(1, Status::STATUS_ENABLED);
-        $this->productSaveObserver->execute($observer);
+        $this->assertTrue($this->syncRegistry->isFullySynced(42));
     }
 
-    public function testFormatsDisabledProductAsDelete(): void
+    public function testFlagsNewProductsAsCreated(): void
     {
-        $this->config->method('isEnabled')->willReturn(true);
-        $this->config->method('isSyncProductsEnabled')->willReturn(true);
+        $this->enableSync();
 
-        $events = [
-            ['type' => 'product.deleted', 'data' => ['identification_number' => 'product-1']],
-        ];
+        $this->syncPublisher->expects($this->once())
+            ->method('publishLive')
+            ->with('products', [42], true);
 
-        $this->productFormatter->expects($this->once())
-            ->method('formatDisabledAsDelete')
-            ->willReturn($events);
-
-        $this->webhookPublisher->expects($this->once())
-            ->method('publish')
-            ->with($events);
-
-        $observer = $this->createObserverWithProduct(1, Status::STATUS_DISABLED);
-        $this->productSaveObserver->execute($observer);
+        $this->productSaveObserver->execute($this->createObserverWithProduct(true));
     }
 
     public function testLogsErrorOnException(): void
     {
-        $this->config->method('isEnabled')->willReturn(true);
-        $this->config->method('isSyncProductsEnabled')->willReturn(true);
+        $this->enableSync();
 
-        $this->productFormatter->method('format')
-            ->willThrowException(new \RuntimeException('Test error'));
+        $this->syncPublisher->method('publishLive')->willThrowException(new \RuntimeException('boom'));
+        $this->logger->expects($this->once())
+            ->method('error')
+            ->with($this->stringContains('Failed to process product save'), $this->isType('array'));
 
-        $this->logger->expects($this->once())->method('error');
-
-        $observer = $this->createObserverWithProduct();
-        $this->productSaveObserver->execute($observer);
+        $this->productSaveObserver->execute($this->createObserverWithProduct());
     }
 
-    private function createObserverWithProduct(int $id = 1, int $status = Status::STATUS_ENABLED): Observer
+    private function enableSync(): void
+    {
+        $this->config->method('isEnabled')->willReturn(true);
+        $this->config->method('isSyncProductsEnabled')->willReturn(true);
+    }
+
+    private function createObserverWithProduct(bool $isNew = false): Observer
     {
         $product = $this->createMock(Product::class);
-        $product->method('getId')->willReturn($id);
-        $product->method('getStatus')->willReturn($status);
+        $product->method('getId')->willReturn(42);
+        $product->method('getTypeId')->willReturn('simple');
+        $product->method('isObjectNew')->willReturn($isNew);
 
         $event = $this->getMockBuilder(Event::class)
+            ->disableOriginalConstructor()
             ->addMethods(['getProduct'])
             ->getMock();
         $event->method('getProduct')->willReturn($product);

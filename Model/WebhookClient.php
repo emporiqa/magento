@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Emporiqa\ChatAssistant\Model;
 
+use Emporiqa\ChatAssistant\Model\Sync\DeliveryResult;
 use Magento\Framework\HTTP\Client\CurlFactory;
 use Psr\Log\LoggerInterface;
 
@@ -32,8 +33,19 @@ class WebhookClient
 
     public function sendBatchEvents(array $events): bool
     {
+        return $this->deliver($events)->isOk();
+    }
+
+    /**
+     * Send one webhook request and classify the response so callers can
+     * decide whether to back off, retry, split the batch, or give up.
+     *
+     * Never throws. Also updates getLastError().
+     */
+    public function deliver(array $events): DeliveryResult
+    {
         if (empty($events)) {
-            return true;
+            return new DeliveryResult(DeliveryResult::OK);
         }
 
         $url = $this->config->getWebhookEndpoint();
@@ -42,20 +54,20 @@ class WebhookClient
         if (empty($url) || empty($secret)) {
             $this->lastError = 'Webhook not configured: missing URL or secret.';
             $this->logger->error('Emporiqa webhook not configured: missing URL or secret');
-            return false;
+            return new DeliveryResult(DeliveryResult::FATAL, 0, null, $this->lastError);
         }
 
         try {
             $payload = json_encode(['events' => $events], JSON_THROW_ON_ERROR);
         } catch (\JsonException $e) {
             // A payload that can't be encoded (e.g. invalid UTF-8 in product
-            // data) must fail like any other send — callers expect a bool,
+            // data) must fail like any other send — callers expect a result,
             // not an exception out of the sync/CLI flow.
             $this->lastError = 'Failed to encode webhook payload: ' . $e->getMessage();
             $this->logger->error('Emporiqa webhook payload encoding failed', [
                 'error' => $e->getMessage(),
             ]);
-            return false;
+            return new DeliveryResult(DeliveryResult::INVALID, 0, null, $this->lastError);
         }
         $signature = hash_hmac('sha256', $payload, $secret);
 
@@ -66,34 +78,120 @@ class WebhookClient
 
         try {
             $curl->post($url, $payload);
-            $statusCode = $curl->getStatus();
-            $success = $statusCode >= 200 && $statusCode < 300;
-
-            if (!$success) {
-                $body = $curl->getBody();
-                $this->lastError = $this->buildFriendlyError($statusCode, $body);
-                $this->logger->error('Emporiqa webhook failed', [
-                    'url' => $url,
-                    'status_code' => $statusCode,
-                    'response' => $body,
-                ]);
-            } else {
-                $this->lastError = null;
-                $this->logger->info('Emporiqa webhook sent', [
-                    'url' => $url,
-                    'events_count' => count($events),
-                ]);
-            }
-
-            return $success;
+            $statusCode = (int) $curl->getStatus();
         } catch (\Exception $e) {
             $this->lastError = $e->getMessage() ?: 'Webhook request failed.';
             $this->logger->error('Emporiqa webhook error', [
                 'url' => $url,
                 'error' => $e->getMessage(),
             ]);
-            return false;
+            return new DeliveryResult(DeliveryResult::TRANSIENT, 0, null, $this->lastError);
         }
+
+        if ($statusCode >= 200 && $statusCode < 300) {
+            $this->lastError = null;
+            $this->logger->info('Emporiqa webhook sent', [
+                'url' => $url,
+                'events_count' => count($events),
+            ]);
+            return new DeliveryResult(DeliveryResult::OK, $statusCode);
+        }
+
+        $body = (string) $curl->getBody();
+        $this->lastError = $this->buildFriendlyError($statusCode, $body);
+        $retryAfter = $this->parseRetryAfter($curl->getHeaders());
+        $outcome = $this->classifyFailure($statusCode, $retryAfter);
+
+        // Back-off answers are expected during a large import, so they don't
+        // belong at error level; everything else is a real failure.
+        $logContext = [
+            'url' => $url,
+            'status_code' => $statusCode,
+            'response' => $body,
+        ];
+        if ($outcome === DeliveryResult::THROTTLED) {
+            $this->logger->warning('Emporiqa webhook throttled', $logContext + ['retry_after' => $retryAfter]);
+        } else {
+            $this->logger->error('Emporiqa webhook failed', $logContext);
+        }
+
+        return new DeliveryResult(
+            $outcome,
+            $statusCode,
+            $retryAfter,
+            $this->lastError,
+            $statusCode === 400 ? $this->parseInvalidEvents($body) : [],
+        );
+    }
+
+    private function classifyFailure(int $statusCode, ?int $retryAfter): string
+    {
+        if ($statusCode === 429 || ($statusCode === 503 && $retryAfter !== null)) {
+            return DeliveryResult::THROTTLED;
+        }
+        if ($statusCode === 413) {
+            return DeliveryResult::TOO_LARGE;
+        }
+        if ($statusCode === 400) {
+            return DeliveryResult::INVALID;
+        }
+        if ($statusCode === 0 || $statusCode === 408 || $statusCode >= 500) {
+            return DeliveryResult::TRANSIENT;
+        }
+
+        return DeliveryResult::FATAL;
+    }
+
+    /**
+     * @param mixed $headers Response headers as returned by the Curl client
+     */
+    private function parseRetryAfter(mixed $headers): ?int
+    {
+        if (!is_array($headers)) {
+            return null;
+        }
+
+        foreach ($headers as $name => $value) {
+            if (strtolower((string) $name) !== 'retry-after') {
+                continue;
+            }
+            $value = trim(is_array($value) ? (string) reset($value) : (string) $value);
+            if ($value === '') {
+                return null;
+            }
+            if (ctype_digit($value)) {
+                return (int) $value;
+            }
+            $timestamp = strtotime($value);
+            return $timestamp !== false ? max(0, $timestamp - time()) : null;
+        }
+
+        return null;
+    }
+
+    /**
+     * Pull the per-event validation failures out of a 400 response
+     * (`{"error": "Validation failed", "details": [{"event_index": 3, "errors": [...]}]}`).
+     *
+     * @return array<int, string> Event index => short reason
+     */
+    private function parseInvalidEvents(string $body): array
+    {
+        $decoded = json_decode($body, true);
+        if (!is_array($decoded) || !isset($decoded['details']) || !is_array($decoded['details'])) {
+            return [];
+        }
+
+        $invalid = [];
+        foreach ($decoded['details'] as $detail) {
+            if (!is_array($detail) || !isset($detail['event_index']) || !is_numeric($detail['event_index'])) {
+                continue;
+            }
+            $reason = isset($detail['errors']) ? json_encode($detail['errors']) : 'Validation failed';
+            $invalid[(int) $detail['event_index']] = mb_substr((string) $reason, 0, 500);
+        }
+
+        return $invalid;
     }
 
     /**

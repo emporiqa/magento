@@ -14,11 +14,14 @@
   var baseUrl = config.cartApiBaseUrl || '/rest/V1/emporiqa/cart';
 
   function reloadMiniCart() {
-    if (typeof require === 'function') {
-      require(['Magento_Customer/js/customer-data'], function (customerData) {
+    if (typeof window.require === 'function' && typeof window.define === 'function') {
+      window.require(['Magento_Customer/js/customer-data'], function (customerData) {
         customerData.reload(['cart'], true);
       });
+      return;
     }
+    // Hyvä: ask the theme to reload the customer sections (mini cart included).
+    window.dispatchEvent(new CustomEvent('reload-customer-section-data'));
   }
 
   function buildResponse(success, extras) {

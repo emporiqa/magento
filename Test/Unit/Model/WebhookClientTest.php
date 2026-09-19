@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Emporiqa\ChatAssistant\Test\Unit\Model;
 
 use Emporiqa\ChatAssistant\Model\Config;
+use Emporiqa\ChatAssistant\Model\Sync\DeliveryResult;
 use Emporiqa\ChatAssistant\Model\WebhookClient;
 use Magento\Framework\HTTP\Client\Curl;
 use Magento\Framework\HTTP\Client\CurlFactory;
@@ -365,5 +366,113 @@ class WebhookClientTest extends TestCase
         $msg = $this->webhookClient->buildFriendlyError(400, '{"errors":["sku is required","price must be positive"]}');
         $this->assertStringContainsString('HTTP 400', $msg);
         $this->assertStringContainsString('sku is required', $msg);
+    }
+
+    public function testDeliverClassifies429AsThrottledWithRetryAfter(): void
+    {
+        $this->curl->method('getStatus')->willReturn(429);
+        $this->curl->method('getBody')->willReturn('{"error": "Rate limit exceeded"}');
+        $this->curl->method('getHeaders')->willReturn(['Retry-After' => '60']);
+
+        // Back-off is expected during big imports: warning, not error.
+        $this->logger->expects($this->never())->method('error');
+        $this->logger->expects($this->once())->method('warning');
+
+        $result = $this->webhookClient->deliver($this->oneEvent());
+
+        $this->assertSame(DeliveryResult::THROTTLED, $result->getOutcome());
+        $this->assertSame(60, $result->getRetryAfter());
+    }
+
+    public function testDeliverTreats503WithRetryAfterAsThrottled(): void
+    {
+        $this->curl->method('getStatus')->willReturn(503);
+        $this->curl->method('getBody')->willReturn('{"error": "Cannot accept events right now, retry shortly"}');
+        $this->curl->method('getHeaders')->willReturn(['retry-after' => '30']);
+
+        $result = $this->webhookClient->deliver($this->oneEvent());
+
+        $this->assertSame(DeliveryResult::THROTTLED, $result->getOutcome());
+        $this->assertSame(30, $result->getRetryAfter());
+    }
+
+    public function testDeliverTreats503WithoutRetryAfterAsTransient(): void
+    {
+        $this->curl->method('getStatus')->willReturn(503);
+        $this->curl->method('getBody')->willReturn('Service Unavailable');
+        $this->curl->method('getHeaders')->willReturn([]);
+
+        $this->assertSame(DeliveryResult::TRANSIENT, $this->webhookClient->deliver($this->oneEvent())->getOutcome());
+    }
+
+    public function testDeliverTreatsNetworkErrorsAsTransient(): void
+    {
+        $this->curl->method('post')->willThrowException(new \Exception('Connection timed out'));
+
+        $result = $this->webhookClient->deliver($this->oneEvent());
+
+        $this->assertSame(DeliveryResult::TRANSIENT, $result->getOutcome());
+        $this->assertSame('Connection timed out', $result->getError());
+    }
+
+    public function testDeliverReportsWhichEventsFailedValidation(): void
+    {
+        $this->curl->method('getStatus')->willReturn(400);
+        $this->curl->method('getBody')->willReturn(json_encode([
+            'error' => 'Validation failed',
+            'details' => [
+                ['event_index' => 1, 'event_type' => 'product.updated', 'errors' => [['msg' => 'names is required']]],
+            ],
+        ]));
+
+        $result = $this->webhookClient->deliver($this->oneEvent());
+
+        $this->assertSame(DeliveryResult::INVALID, $result->getOutcome());
+        $this->assertArrayHasKey(1, $result->getInvalidEvents());
+        $this->assertStringContainsString('names is required', $result->getInvalidEvents()[1]);
+    }
+
+    /**
+     * @dataProvider fatalStatusCodes
+     */
+    public function testDeliverTreatsAuthAndNotFoundAsFatal(int $statusCode): void
+    {
+        $this->curl->method('getStatus')->willReturn($statusCode);
+        $this->curl->method('getBody')->willReturn('{"error": "nope"}');
+
+        $this->assertSame(DeliveryResult::FATAL, $this->webhookClient->deliver($this->oneEvent())->getOutcome());
+    }
+
+    /**
+     * @return array<string, array{int}>
+     */
+    public static function fatalStatusCodes(): array
+    {
+        return ['401' => [401], '403' => [403], '404' => [404], '409' => [409]];
+    }
+
+    public function testDeliverTreats413AsTooLarge(): void
+    {
+        $this->curl->method('getStatus')->willReturn(413);
+        $this->curl->method('getBody')->willReturn('{"error": "Payload too large"}');
+
+        $this->assertSame(DeliveryResult::TOO_LARGE, $this->webhookClient->deliver($this->oneEvent())->getOutcome());
+    }
+
+    public function testDeliverTreatsUnencodablePayloadAsInvalid(): void
+    {
+        $this->curl->expects($this->never())->method('post');
+
+        $result = $this->webhookClient->deliver([['type' => 'product.created', 'data' => ['name' => "\xB1\x31"]]]);
+
+        $this->assertSame(DeliveryResult::INVALID, $result->getOutcome());
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    private function oneEvent(): array
+    {
+        return [['type' => 'product.updated', 'data' => ['identification_number' => 'product-1']]];
     }
 }

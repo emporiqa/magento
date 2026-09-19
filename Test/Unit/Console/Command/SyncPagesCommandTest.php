@@ -5,87 +5,132 @@ declare(strict_types=1);
 namespace Emporiqa\ChatAssistant\Test\Unit\Console\Command;
 
 use Emporiqa\ChatAssistant\Console\Command\SyncPagesCommand;
-use Emporiqa\ChatAssistant\Model\Config;
-use Emporiqa\ChatAssistant\Model\PageFormatter;
-use Emporiqa\ChatAssistant\Model\WebhookClient;
-use Magento\Cms\Model\Page;
-use Magento\Cms\Model\ResourceModel\Page\Collection;
-use Magento\Cms\Model\ResourceModel\Page\CollectionFactory;
+use Emporiqa\ChatAssistant\Model\Sync\Clock;
+use Emporiqa\ChatAssistant\Model\Sync\EventBuilder;
+use Emporiqa\ChatAssistant\Model\Sync\FullSyncService;
+use Emporiqa\ChatAssistant\Model\Sync\ItemIdProvider;
+use Emporiqa\ChatAssistant\Model\Sync\QueueDrainer;
 use Magento\Framework\App\State;
+use Magento\Framework\Exception\LocalizedException;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
 
-/**
- * Locks in the CLI half of the sync.complete data-loss guard: a session
- * with failed batches must never be finalized, because sync.complete
- * deletes every item Emporiqa didn't see during the session.
- */
 class SyncPagesCommandTest extends TestCase
 {
-    private SyncPagesCommand $command;
-    private WebhookClient&MockObject $webhookClient;
+    private FullSyncService&MockObject $fullSyncService;
+    private QueueDrainer&MockObject $queueDrainer;
+    private CommandTester $tester;
 
     protected function setUp(): void
     {
-        $config = $this->createMock(Config::class);
-        $config->method('isEnabled')->willReturn(true);
-        $config->method('isSyncPagesEnabled')->willReturn(true);
-        $config->method('getBatchSize')->willReturn(50);
-        $config->method('getEnabledStoreViewIds')->willReturn([1]);
+        $this->fullSyncService = $this->createMock(FullSyncService::class);
+        $this->queueDrainer = $this->createMock(QueueDrainer::class);
 
-        $this->webhookClient = $this->createMock(WebhookClient::class);
-
-        $pageFormatter = $this->createMock(PageFormatter::class);
-        $pageFormatter->method('format')->willReturn([
-            ['type' => 'page.updated', 'data' => ['identification_number' => 'page-1']],
-        ]);
-
-        $collection = $this->createMock(Collection::class);
-        $collection->method('getSize')->willReturn(1);
-        $collection->method('getIterator')->willReturn(
-            new \ArrayIterator([$this->createMock(Page::class)])
-        );
-
-        $collectionFactory = $this->createMock(CollectionFactory::class);
-        $collectionFactory->method('create')->willReturn($collection);
-
-        $this->command = new SyncPagesCommand(
-            $config,
-            $this->webhookClient,
-            $pageFormatter,
-            $collectionFactory,
+        $command = new SyncPagesCommand(
+            $this->fullSyncService,
+            $this->queueDrainer,
+            $this->createMock(ItemIdProvider::class),
+            $this->createMock(EventBuilder::class),
             $this->createMock(State::class),
+            $this->createMock(Clock::class),
         );
+        $this->tester = new CommandTester($command);
     }
 
-    public function testCompleteIsSkippedWhenBatchFailed(): void
+    public function testAsyncQueuesAndExits(): void
     {
-        $this->webhookClient->method('startSyncSession')->willReturn('pages-abc123');
-        $this->webhookClient->method('sendBatchEvents')->willReturn(false);
-        $this->webhookClient->expects($this->never())->method('completeSyncSession');
+        $this->fullSyncService->expects($this->once())->method('start')->with('pages')
+            ->willReturn($this->status('running'));
+        $this->queueDrainer->expects($this->never())->method('processOne');
 
-        $tester = new CommandTester($this->command);
-        $exitCode = $tester->execute([]);
-
-        $this->assertSame(Command::FAILURE, $exitCode);
-        $this->assertStringContainsString('was not finalized', $tester->getDisplay());
-        $this->assertStringContainsString('NOT removed from Emporiqa', $tester->getDisplay());
-    }
-
-    public function testCompleteIsSentWhenAllBatchesSucceeded(): void
-    {
-        $this->webhookClient->method('startSyncSession')->willReturn('pages-abc123');
-        $this->webhookClient->method('sendBatchEvents')->willReturn(true);
-        $this->webhookClient->expects($this->once())->method('completeSyncSession')
-            ->with('pages-abc123', 'pages')
-            ->willReturn(true);
-
-        $tester = new CommandTester($this->command);
-        $exitCode = $tester->execute([]);
+        $exitCode = $this->tester->execute(['--async' => true]);
 
         $this->assertSame(Command::SUCCESS, $exitCode);
-        $this->assertStringContainsString('Completed sync session', $tester->getDisplay());
+        $this->assertStringContainsString('Queued 30 CMS pages in 2 chunks', $this->tester->getDisplay());
+    }
+
+    public function testFollowsTheSyncUntilItCompletes(): void
+    {
+        $this->fullSyncService->method('start')->willReturn($this->status('running'));
+        $this->fullSyncService->method('getStatus')->willReturnOnConsecutiveCalls(
+            $this->status('running', 1),
+            $this->status('completed', 2),
+        );
+        $this->queueDrainer->expects($this->exactly(2))
+            ->method('processOne')
+            ->willReturn(['processed' => true, 'retry_after' => null, 'error' => null]);
+
+        $exitCode = $this->tester->execute([]);
+
+        $this->assertSame(Command::SUCCESS, $exitCode);
+        $this->assertStringContainsString('sync completed', $this->tester->getDisplay());
+    }
+
+    public function testReportsAFailedSync(): void
+    {
+        $this->fullSyncService->method('start')->willReturn($this->status('running'));
+        $failed = $this->status('failed', 1);
+        $failed['error'] = '1 of 2 chunks failed, so the sync was not finalized.';
+        $this->fullSyncService->method('getStatus')->willReturn($failed);
+        $this->queueDrainer->method('processOne')
+            ->willReturn(['processed' => true, 'retry_after' => null, 'error' => null]);
+
+        $exitCode = $this->tester->execute([]);
+
+        $this->assertSame(Command::FAILURE, $exitCode);
+        $this->assertStringContainsString('not finalized', $this->tester->getDisplay());
+    }
+
+    public function testStartRefusalIsShown(): void
+    {
+        $this->fullSyncService->method('start')->willThrowException(
+            new LocalizedException(__('A page sync is already running.'))
+        );
+
+        $exitCode = $this->tester->execute([]);
+
+        $this->assertSame(Command::FAILURE, $exitCode);
+        $this->assertStringContainsString('already running', $this->tester->getDisplay());
+    }
+
+    public function testStatusOption(): void
+    {
+        $this->fullSyncService->expects($this->never())->method('start');
+        $this->fullSyncService->method('getStatus')->willReturn($this->status('running', 1));
+
+        $this->tester->execute(['--status' => true]);
+
+        $this->assertStringContainsString('1 done, 0 failed, 1 pending of 2', $this->tester->getDisplay());
+    }
+
+    public function testCancelOption(): void
+    {
+        $this->fullSyncService->expects($this->once())->method('cancel')->with('pages')
+            ->willReturn($this->status('cancelled'));
+
+        $this->assertSame(Command::SUCCESS, $this->tester->execute(['--cancel' => true]));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function status(string $status, int $done = 0): array
+    {
+        return [
+            'entity' => 'pages',
+            'status' => $status,
+            'session' => 'pages-abc',
+            'items' => 30,
+            'chunks' => 2,
+            'done' => $done,
+            'failed' => 0,
+            'pending' => 2 - $done,
+            'progress' => $done * 50,
+            'started_at' => 1,
+            'finished_at' => null,
+            'error' => null,
+        ];
     }
 }

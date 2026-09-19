@@ -5,19 +5,22 @@ declare(strict_types=1);
 namespace Emporiqa\ChatAssistant\Observer;
 
 use Emporiqa\ChatAssistant\Model\Config;
-use Emporiqa\ChatAssistant\Model\PageFormatter;
-use Emporiqa\ChatAssistant\Model\Queue\WebhookPublisher;
+use Emporiqa\ChatAssistant\Model\Queue\SyncPublisher;
+use Emporiqa\ChatAssistant\Model\Sync\SyncMessage;
 use Magento\Cms\Api\Data\PageInterface;
 use Magento\Framework\Event\Observer;
 use Magento\Framework\Event\ObserverInterface;
 use Psr\Log\LoggerInterface;
 
+/**
+ * Queues a saved CMS page's ID for a live update. The consumer formats it,
+ * or sends a delete when the page is inactive.
+ */
 class CmsPageSaveObserver implements ObserverInterface
 {
     public function __construct(
         private Config $config,
-        private PageFormatter $pageFormatter,
-        private WebhookPublisher $webhookPublisher,
+        private SyncPublisher $syncPublisher,
         private LoggerInterface $logger,
     ) {}
 
@@ -33,16 +36,8 @@ class CmsPageSaveObserver implements ObserverInterface
         }
 
         try {
-            if (!$page->isActive()) {
-                $events = $this->pageFormatter->formatForDeletion($page);
-            } else {
-                $isNew = $page->isObjectNew() || !$page->getOrigData('page_id');
-                $events = $this->pageFormatter->format($page, (bool) $isNew);
-            }
-
-            if (!empty($events)) {
-                $this->webhookPublisher->publish($events);
-            }
+            $isNew = $page->isObjectNew() || !$page->getOrigData('page_id');
+            $this->syncPublisher->publishLive(SyncMessage::ENTITY_PAGES, [(int) $page->getId()], (bool) $isNew);
         } catch (\Throwable $e) {
             $this->logger->error('Emporiqa: Failed to process CMS page save', [
                 'page_id' => $page->getId(),

@@ -3,4 +3,6 @@
         xsi:noNamespaceSchemaLocation="urn:magento:framework:Communication/etc/communication.xsd">
     <topic name="emporiqa.webhook.send" request="string"/>
     <topic name="emporiqa.stock.sync" request="string"/>
+    <topic name="emporiqa.sync.full" request="string"/>
+    <topic name="emporiqa.sync.live" request="string"/>
 </config>

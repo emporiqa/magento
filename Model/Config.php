@@ -15,6 +15,7 @@ class Config
     private const XML_PATH_ENABLED_STORE_VIEWS = 'emporiqa/general/enabled_store_views';
     private const XML_PATH_SYNC_PRODUCTS = 'emporiqa/sync/sync_products';
     private const XML_PATH_SYNC_PAGES = 'emporiqa/sync/sync_pages';
+    private const XML_PATH_DELTA_SYNC = 'emporiqa/sync/delta_sync';
     private const XML_PATH_BATCH_SIZE = 'emporiqa/advanced/batch_size';
     private const XML_PATH_BRAND_ATTRIBUTE = 'emporiqa/sync/brand_attribute';
 
@@ -66,6 +67,11 @@ class Config
     public function isSyncPagesEnabled(): bool
     {
         return $this->scopeConfig->isSetFlag(self::XML_PATH_SYNC_PAGES);
+    }
+
+    public function isDeltaSyncEnabled(): bool
+    {
+        return $this->scopeConfig->isSetFlag(self::XML_PATH_DELTA_SYNC);
     }
 
     public function getBatchSize(): int

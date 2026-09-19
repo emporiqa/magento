@@ -7,7 +7,6 @@
  */
 $testUrl = $block->getUrl('emporiqa/sync/testConnection');
 $syncUrl = $block->getUrl('emporiqa/sync/run');
-$enabledStoreViews = $block->getEnabledStoreViewsJson();
 $isConfigured = $block->isConfigured();
 $configUrl = $block->getConfigUrl();
 $storeViewSummary = $block->getStoreViewSummary();
@@ -16,7 +15,8 @@ $pageCount = $block->getPageCount();
 $syncProductsEnabled = $block->isSyncProductsEnabled();
 $syncPagesEnabled = $block->isSyncPagesEnabled();
 $justConnected = (int) $block->getRequest()->getParam('emporiqa_connected') === 1;
-$queueStatus = $block->getStuckQueueStatus();
+$queueStatus = $block->getQueueStatus();
+$syncStatus = $block->getSyncStatusJson();
 $connectUrl = $block->getConnectUrl();
 $welcomeSaveUrl = $block->getWelcomeSaveUrl();
 $lastConnectError = $block->getLastConnectError();
@@ -122,22 +122,36 @@ $selectedBrand = $block->getSelectedBrandAttribute();
     </div>
     <?php endif; ?>
 
-    <?php if ($queueStatus['count'] > 0): ?>
+    <?php if ($queueStatus['stuck']): ?>
     <div class="emporiqa-warning-banner emporiqa-queue-warning">
-        <strong><?= $escaper->escapeHtml(__('Webhook consumer may not be running.')) ?></strong>
+        <strong><?= $escaper->escapeHtml(__('The Emporiqa queue consumers may not be running.')) ?></strong>
         <p>
             <?= $escaper->escapeHtml(__(
-                '%1 message(s) queued for Emporiqa%2 have not been processed.',
-                (int) $queueStatus['count'],
+                '%1 message(s) queued for Emporiqa are waiting%2 and no consumer has picked any up.',
+                (int) $queueStatus['waiting'],
                 $queueStatus['oldest_minutes'] !== null
-                    ? ' (oldest: ' . (int) $queueStatus['oldest_minutes'] . ' min ago)'
+                    ? ' (oldest: ' . (int) $queueStatus['oldest_minutes'] . ' min)'
                     : ''
             )) ?>
             <?= $escaper->escapeHtml(__('Run')) ?>
             <code>bin/magento cron:status</code>
-            <?= $escaper->escapeHtml(__('to check that Magento cron is healthy, or start the consumer directly with')) ?>
-            <code>bin/magento queue:consumers:start emporiqa.webhook.consumer</code>.
-            <?= $escaper->escapeHtml(__('You can also click "Sync Products" / "Sync Pages" below to push the catalog now.')) ?>
+            <?= $escaper->escapeHtml(__('to check that Magento cron is healthy, or start the stuck consumers directly:')) ?>
+            <?php foreach ($queueStatus['stuck_consumers'] as $consumerName): ?>
+                <code>bin/magento queue:consumers:start <?= $escaper->escapeHtml($consumerName) ?></code>
+            <?php endforeach; ?>
+            <?= $escaper->escapeHtml(__('While this page is open during a sync, it also sends queued chunks itself.')) ?>
+        </p>
+    </div>
+    <?php endif; ?>
+
+    <?php if ($queueStatus['failed'] > 0): ?>
+    <div class="emporiqa-warning-banner emporiqa-queue-warning">
+        <strong><?= $escaper->escapeHtml(__('Some changes could not be sent to Emporiqa.')) ?></strong>
+        <p>
+            <?= $escaper->escapeHtml(__(
+                '%1 queued message(s) failed for good in the last 24 hours. The reasons are in var/log/system.log and var/log/exception.log (search for "Emporiqa"). A full sync resends everything.',
+                (int) $queueStatus['failed']
+            )) ?>
         </p>
     </div>
     <?php endif; ?>
@@ -184,7 +198,10 @@ $selectedBrand = $block->getSelectedBrandAttribute();
                 <?php if (!$syncProductsEnabled): ?> disabled<?php endif; ?>>
             <span><?= $escaper->escapeHtml(__('Sync Products')) ?></span>
         </button>
-        <p class="emporiqa-btn-description">Send all products to Emporiqa</p>
+        <button id="emporiqa-cancel-products-btn" class="action-default scalable" type="button" style="display:none;">
+            <span><?= $escaper->escapeHtml(__('Cancel')) ?></span>
+        </button>
+        <p class="emporiqa-btn-description"><?= $escaper->escapeHtml(__('Queues all products for Emporiqa. The queue consumers send them in the background; while this page is open it helps send them too.')) ?></p>
         <div id="emporiqa-products-progress" class="emporiqa-progress" style="display:none;">
             <div class="emporiqa-progress-bar">
                 <div class="emporiqa-progress-fill" style="width:0%"></div>
@@ -199,7 +216,10 @@ $selectedBrand = $block->getSelectedBrandAttribute();
                 <?php if (!$syncPagesEnabled): ?> disabled<?php endif; ?>>
             <span><?= $escaper->escapeHtml(__('Sync Pages')) ?></span>
         </button>
-        <p class="emporiqa-btn-description">Send all CMS pages to Emporiqa</p>
+        <button id="emporiqa-cancel-pages-btn" class="action-default scalable" type="button" style="display:none;">
+            <span><?= $escaper->escapeHtml(__('Cancel')) ?></span>
+        </button>
+        <p class="emporiqa-btn-description"><?= $escaper->escapeHtml(__('Queues all CMS pages for Emporiqa.')) ?></p>
         <div id="emporiqa-pages-progress" class="emporiqa-progress" style="display:none;">
             <div class="emporiqa-progress-bar">
                 <div class="emporiqa-progress-fill" style="width:0%"></div>
@@ -217,10 +237,13 @@ $selectedBrand = $block->getSelectedBrandAttribute();
         <h2><?= $escaper->escapeHtml(__('CLI Commands')) ?></h2>
         <p>You can also run syncs from the command line:</p>
         <div class="emporiqa-cli-commands">
-<pre>bin/magento emporiqa:sync:products    # Sync all products
-bin/magento emporiqa:sync:pages       # Sync all CMS pages
-bin/magento emporiqa:sync:all         # Sync products and pages
-bin/magento emporiqa:test-connection  # Test webhook connection</pre>
+<pre>bin/magento emporiqa:sync:products            # Queue and send all products (processes the queue itself too)
+bin/magento emporiqa:sync:products --async    # Queue only; the queue consumers send in the background
+bin/magento emporiqa:sync:products --status   # Progress of the current or last sync
+bin/magento emporiqa:sync:products --cancel   # Cancel the running sync
+bin/magento emporiqa:sync:pages               # Same for CMS pages (same options)
+bin/magento emporiqa:sync:all                 # Products, then CMS pages
+bin/magento emporiqa:test-connection          # Test webhook connection</pre>
         </div>
     </div>
 
@@ -231,22 +254,18 @@ bin/magento emporiqa:test-connection  # Test webhook connection</pre>
 require(['jquery'], function ($) {
     var testUrl = '<?= $escaper->escapeJs($testUrl) ?>';
     var syncUrl = '<?= $escaper->escapeJs($syncUrl) ?>';
-    var enabledStoreViews = <?= /* @noEscape */ $enabledStoreViews ?>;
     var syncProductsEnabled = <?= $syncProductsEnabled ? 'true' : 'false' ?>;
     var syncPagesEnabled = <?= $syncPagesEnabled ? 'true' : 'false' ?>;
+    var initialStatus = <?= /* @noEscape */ $syncStatus ?>;
+    var ACTIVE_STATUSES = ['queueing', 'running'];
+    var LABELS = { products: 'Product', pages: 'Page' };
+    var polling = { products: false, pages: false };
 
     function log(msg, type) {
         var cls = type === 'error' ? 'emporiqa-log-error' : (type === 'success' ? 'emporiqa-log-success' : '');
         var time = new Date().toLocaleTimeString();
         var $entry = $('<div>').addClass('emporiqa-log-entry ' + cls).text('[' + time + '] ' + msg);
         $('#emporiqa-log').prepend($entry);
-    }
-
-    function updateProgress(entity, percent) {
-        var $wrap = $('#emporiqa-' + entity + '-progress');
-        $wrap.show();
-        $wrap.find('.emporiqa-progress-fill').css('width', percent + '%');
-        $wrap.find('.emporiqa-progress-text').text(Math.round(percent) + '%');
     }
 
     function esc(value) {
@@ -265,16 +284,160 @@ require(['jquery'], function ($) {
         return warnings;
     }
 
-    function releaseLock(entity) {
-        $.ajax({
+    function syncEnabled(entity) {
+        return entity === 'products' ? syncProductsEnabled : syncPagesEnabled;
+    }
+
+    function isActive(status) {
+        return !!status && ACTIVE_STATUSES.indexOf(status.status) !== -1;
+    }
+
+    function request(data) {
+        return $.ajax({
             url: syncUrl,
             type: 'POST',
-            data: { step: 'complete', entity: entity, form_key: FORM_KEY },
-            dataType: 'json'
+            data: $.extend({ form_key: FORM_KEY }, data),
+            dataType: 'json',
         });
     }
 
-    // Test Connection — same shape as PS and WP: one-line success or
+    function renderStatus(entity, status) {
+        if (!status || status.status === 'idle') {
+            return;
+        }
+
+        var active = isActive(status);
+        var chunks = status.chunks || 0;
+        var percent = status.progress || 0;
+        var text = percent + '%';
+        if (chunks > 0) {
+            text += ' (' + (status.done + status.failed) + '/' + chunks + ' chunks, ' + status.items + ' items)';
+        }
+        if (!active) {
+            text += ' ' + status.status;
+        }
+
+        var $wrap = $('#emporiqa-' + entity + '-progress');
+        $wrap.show();
+        $wrap.find('.emporiqa-progress-fill').css('width', percent + '%');
+        $wrap.find('.emporiqa-progress-text').text(text);
+
+        $('#emporiqa-sync-' + entity + '-btn').prop('disabled', active || !syncEnabled(entity));
+        $('#emporiqa-cancel-' + entity + '-btn').toggle(active);
+    }
+
+    function reportOutcome(entity, status) {
+        if (status.status === 'completed') {
+            log(
+                LABELS[entity] + ' sync completed (' + status.items + ' items). Emporiqa processes them within a few minutes; check progress at https://emporiqa.com/platform/' + entity + '/',
+                'success',
+            );
+            return;
+        }
+        log(LABELS[entity] + ' sync ' + status.status + '. ' + (status.error || ''), 'error');
+    }
+
+    // Poll the sync status. Each request also sends one queued chunk from
+    // this page, so the sync moves even where the queue consumers don't run.
+    function poll(entity, onDone) {
+        if (polling[entity]) {
+            return;
+        }
+        polling[entity] = true;
+
+        function schedule(ms) {
+            setTimeout(tick, ms);
+        }
+
+        function tick() {
+            request({ step: 'status', entity: entity, drain: 1 })
+                .done(function (data) {
+                    if (!data.success) {
+                        log('Status check failed: ' + (data.error || 'unknown error') + '. Retrying...', 'error');
+                        schedule(10000);
+                        return;
+                    }
+                    if (data.chunk_error) {
+                        log('A chunk failed: ' + data.chunk_error, 'error');
+                    }
+
+                    renderStatus(entity, data.status);
+
+                    if (!isActive(data.status)) {
+                        polling[entity] = false;
+                        reportOutcome(entity, data.status);
+                        if (typeof onDone === 'function') {
+                            onDone();
+                        }
+                        return;
+                    }
+
+                    var delay = data.processed ? 200 : 3000;
+                    if (data.retry_after) {
+                        delay = Math.min(data.retry_after, 60) * 1000;
+                        log('Emporiqa asked to slow down; continuing in ' + Math.round(delay / 1000) + 's.');
+                    }
+                    schedule(delay);
+                })
+                .fail(function (xhr) {
+                    log('Status request failed: ' + xhr.status + ' ' + xhr.statusText + '. Retrying...', 'error');
+                    schedule(10000);
+                });
+        }
+
+        tick();
+    }
+
+    function startSync(entity, onDone) {
+        var $btn = $('#emporiqa-sync-' + entity + '-btn');
+        $btn.prop('disabled', true);
+        log('Starting ' + LABELS[entity].toLowerCase() + ' sync...');
+
+        request({ step: 'start', entity: entity })
+            .done(function (data) {
+                if (!data.success) {
+                    log(LABELS[entity] + ' sync not started: ' + (data.error || 'unknown error'), 'error');
+                    $btn.prop('disabled', !syncEnabled(entity));
+                    if (typeof onDone === 'function') {
+                        onDone();
+                    }
+                    return;
+                }
+
+                var status = data.status;
+                log(
+                    'Queued ' + status.items + ' items in ' + status.chunks + ' chunks (session ' + status.session + '). You can leave this page: the queue consumers carry on.',
+                );
+                renderStatus(entity, status);
+                poll(entity);
+                if (typeof onDone === 'function') {
+                    onDone();
+                }
+            })
+            .fail(function (xhr) {
+                log('Start request failed: ' + xhr.status + ' ' + xhr.statusText, 'error');
+                $btn.prop('disabled', !syncEnabled(entity));
+                if (typeof onDone === 'function') {
+                    onDone();
+                }
+            });
+    }
+
+    function cancelSync(entity) {
+        request({ step: 'cancel', entity: entity })
+            .done(function (data) {
+                if (!data.success) {
+                    log('Cancel failed: ' + (data.error || 'unknown error'), 'error');
+                    return;
+                }
+                renderStatus(entity, data.status);
+            })
+            .fail(function (xhr) {
+                log('Cancel request failed: ' + xhr.status + ' ' + xhr.statusText, 'error');
+            });
+    }
+
+    // Test Connection: same shape as PS and WP, a one-line success or a
     // one-line failure with the friendly reason. Warnings (if any) appear
     // as a compact list below; no per-field validation table.
     $('#emporiqa-test-btn').on('click', function () {
@@ -310,239 +473,18 @@ require(['jquery'], function ($) {
             },
             complete: function () {
                 $btn.prop('disabled', false);
-            }
+            },
         });
     });
 
-    /**
-     * Sync products — single session (consolidated format, no per-store-view loop).
-     *
-     * @param onComplete Optional callback fired after the session finishes
-     *                   (success, failure, or partial failure). Used by the
-     *                   welcome "Send my catalog" button to chain page sync.
-     */
-    function syncProducts(onComplete) {
-        var $btn = $('#emporiqa-sync-products-btn');
-        $btn.prop('disabled', true);
-        updateProgress('products', 0);
-        log('Starting product sync...');
+    $('#emporiqa-sync-products-btn').on('click', function () { startSync('products'); });
+    $('#emporiqa-sync-pages-btn').on('click', function () { startSync('pages'); });
+    $('#emporiqa-cancel-products-btn').on('click', function () { cancelSync('products'); });
+    $('#emporiqa-cancel-pages-btn').on('click', function () { cancelSync('pages'); });
 
-        function finish() {
-            $btn.prop('disabled', false);
-            if (typeof onComplete === 'function') {
-                onComplete();
-            }
-        }
-
-        // Single init — no store_view_id needed for products
-        $.ajax({
-            url: syncUrl,
-            type: 'POST',
-            data: { step: 'init', entity: 'products', form_key: FORM_KEY },
-            dataType: 'json',
-            success: function (initData) {
-                if (!initData.success) {
-                    log('Init failed: ' + (initData.error || 'Unknown error'), 'error');
-                    finish();
-                    return;
-                }
-
-                var sessionId = initData.session_id;
-                var totalCount = initData.total_count;
-                var batchSize = initData.batch_size;
-                var offset = 0;
-                var totalSent = 0;
-                var failedBatches = 0;
-
-                log('Found ' + totalCount + ' products (session: ' + (sessionId || 'none') + ')');
-
-                function processBatch() {
-                    if (offset >= totalCount) {
-                        // Completing the session tells Emporiqa to DELETE every
-                        // item it didn't see during the sync — never finalize
-                        // when a batch failed, or the failed batches' items
-                        // would be wiped remotely.
-                        if (failedBatches > 0) {
-                            log('Product sync finished with ' + failedBatches + ' failed batch(es). The sync session was NOT finalized: items missing from this sync were NOT removed from Emporiqa. Re-run the sync after resolving the errors.', 'error');
-                            releaseLock('products');
-                            finish();
-                            return;
-                        }
-                        $.ajax({
-                            url: syncUrl,
-                            type: 'POST',
-                            data: { step: 'complete', entity: 'products', session_id: sessionId, form_key: FORM_KEY },
-                            dataType: 'json',
-                            success: function (completeData) {
-                                if (completeData && completeData.success === false) {
-                                    var reason = completeData.error ? ': ' + completeData.error : '';
-                                    log('Failed to complete sync session' + reason, 'error');
-                                } else {
-                                    updateProgress('products', 100);
-                                    log('Product sync completed! (' + totalSent + ' events sent). Products will be processed and available in Emporiqa within a few minutes — check progress at https://emporiqa.com/platform/products/', 'success');
-                                }
-                            },
-                            complete: function () {
-                                finish();
-                            }
-                        });
-                        return;
-                    }
-
-                    $.ajax({
-                        url: syncUrl,
-                        type: 'POST',
-                        data: {
-                            step: 'batch',
-                            entity: 'products',
-                            session_id: sessionId,
-                            offset: offset,
-                            form_key: FORM_KEY
-                        },
-                        dataType: 'json',
-                        success: function (batchData) {
-                            if (!batchData.success) {
-                                failedBatches++;
-                                var reason = batchData.error ? ': ' + batchData.error : '';
-                                log('Batch error at offset ' + offset + reason, 'error');
-                            }
-                            var sent = batchData.events_sent || 0;
-                            totalSent += sent;
-                            offset = batchData.offset || offset + batchSize;
-
-                            var pct = Math.min(100, (offset / totalCount) * 100);
-                            updateProgress('products', pct);
-                            log('Batch: ' + sent + ' events (offset: ' + offset + '/' + totalCount + ')');
-                            processBatch();
-                        },
-                        error: function (xhr) {
-                            log('Batch request failed: ' + xhr.statusText, 'error');
-                            releaseLock('products');
-                            finish();
-                        }
-                    });
-                }
-
-                processBatch();
-            },
-            error: function (xhr) {
-                log('Init request failed: ' + xhr.statusText, 'error');
-                finish();
-            }
-        });
-    }
-
-    /**
-     * Sync pages — single session (consolidated format, no per-store-view loop).
-     */
-    function syncPages() {
-        var $btn = $('#emporiqa-sync-pages-btn');
-        $btn.prop('disabled', true);
-        updateProgress('pages', 0);
-        log('Starting page sync...');
-
-        $.ajax({
-            url: syncUrl,
-            type: 'POST',
-            data: { step: 'init', entity: 'pages', form_key: FORM_KEY },
-            dataType: 'json',
-            success: function (initData) {
-                if (!initData.success) {
-                    log('Init failed: ' + (initData.error || 'Unknown error'), 'error');
-                    $btn.prop('disabled', false);
-                    return;
-                }
-
-                var sessionId = initData.session_id;
-                var totalCount = initData.total_count;
-                var batchSize = initData.batch_size;
-                var offset = 0;
-                var totalSent = 0;
-                var failedBatches = 0;
-
-                log('Found ' + totalCount + ' pages (session: ' + (sessionId || 'none') + ')');
-
-                function processBatch() {
-                    if (offset >= totalCount) {
-                        // Same guard as the product flow: a finalized session
-                        // deletes unseen items remotely, so skip completion
-                        // when any batch failed.
-                        if (failedBatches > 0) {
-                            log('Page sync finished with ' + failedBatches + ' failed batch(es). The sync session was NOT finalized: items missing from this sync were NOT removed from Emporiqa. Re-run the sync after resolving the errors.', 'error');
-                            releaseLock('pages');
-                            $btn.prop('disabled', false);
-                            return;
-                        }
-                        $.ajax({
-                            url: syncUrl,
-                            type: 'POST',
-                            data: { step: 'complete', entity: 'pages', session_id: sessionId, form_key: FORM_KEY },
-                            dataType: 'json',
-                            success: function (completeData) {
-                                if (completeData && completeData.success === false) {
-                                    var reason = completeData.error ? ': ' + completeData.error : '';
-                                    log('Failed to complete sync session' + reason, 'error');
-                                    return;
-                                }
-                                updateProgress('pages', 100);
-                                log('Page sync completed! (' + totalSent + ' events sent). Pages will be processed and available in Emporiqa within a few minutes — check progress at https://emporiqa.com/platform/pages/', 'success');
-                            },
-                            complete: function () {
-                                $btn.prop('disabled', false);
-                            }
-                        });
-                        return;
-                    }
-
-                    $.ajax({
-                        url: syncUrl,
-                        type: 'POST',
-                        data: {
-                            step: 'batch',
-                            entity: 'pages',
-                            session_id: sessionId,
-                            offset: offset,
-                            form_key: FORM_KEY
-                        },
-                        dataType: 'json',
-                        success: function (batchData) {
-                            if (!batchData.success) {
-                                failedBatches++;
-                                var reason = batchData.error ? ': ' + batchData.error : '';
-                                log('Batch error at offset ' + offset + reason, 'error');
-                            }
-                            var sent = batchData.events_sent || 0;
-                            totalSent += sent;
-                            offset = batchData.offset || offset + batchSize;
-
-                            var pct = Math.min(100, (offset / totalCount) * 100);
-                            updateProgress('pages', pct);
-                            log('Batch: ' + sent + ' events (offset: ' + offset + '/' + totalCount + ')');
-                            processBatch();
-                        },
-                        error: function (xhr) {
-                            log('Batch request failed: ' + xhr.statusText, 'error');
-                            releaseLock('pages');
-                            $btn.prop('disabled', false);
-                        }
-                    });
-                }
-
-                processBatch();
-            },
-            error: function (xhr) {
-                log('Init request failed: ' + xhr.statusText, 'error');
-                $btn.prop('disabled', false);
-            }
-        });
-    }
-
-    $('#emporiqa-sync-products-btn').on('click', function () { syncProducts(); });
-    $('#emporiqa-sync-pages-btn').on('click', function () { syncPages(); });
-
-    // Welcome card (post-connect): "Send my catalog" runs the full catalog —
-    // products first, then CMS pages — to match the button label. Skips
-    // either step if the corresponding sync toggle is disabled in Config.
+    // Welcome card (post-connect): "Send my catalog" queues the full
+    // catalog, products and then CMS pages, to match the button label.
+    // Skips either one if its sync toggle is disabled in Config.
     $('#emporiqa-welcome-sync-btn').on('click', function () {
         $(this).prop('disabled', true);
         var $target = $('#emporiqa-sync-products-btn');
@@ -552,14 +494,22 @@ require(['jquery'], function ($) {
 
         function runPages() {
             if (syncPagesEnabled) {
-                syncPages();
+                startSync('pages');
             }
         }
 
         if (syncProductsEnabled) {
-            syncProducts(runPages);
+            startSync('products', runPages);
         } else {
             runPages();
+        }
+    });
+
+    // Pick up a sync that is still running (e.g. after a page reload).
+    $.each(initialStatus || {}, function (entity, status) {
+        renderStatus(entity, status);
+        if (isActive(status)) {
+            poll(entity);
         }
     });
 });

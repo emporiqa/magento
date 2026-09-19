@@ -6,6 +6,7 @@ namespace Emporiqa\ChatAssistant\Model;
 
 use Magento\Catalog\Api\ProductRepositoryInterface;
 use Magento\Catalog\Helper\Data as TaxHelper;
+use Magento\Catalog\Helper\Output as OutputHelper;
 use Magento\Catalog\Model\Product;
 use Magento\Catalog\Model\Product\Attribute\Source\Status;
 use Magento\Catalog\Model\Product\Visibility;
@@ -15,6 +16,9 @@ use Magento\Catalog\Model\Product\Type\AbstractType;
 use Magento\ConfigurableProduct\Model\Product\Type\Configurable;
 use Emporiqa\ChatAssistant\Model\Inventory\SalableQtyProxy;
 use Magento\Customer\Model\Group as CustomerGroup;
+use Magento\Framework\App\Area;
+use Magento\Framework\App\State;
+use Magento\Framework\Exception\LocalizedException;
 use Magento\Store\Model\App\Emulation;
 use Magento\Store\Model\StoreManagerInterface;
 use Psr\Log\LoggerInterface;
@@ -29,6 +33,9 @@ class ProductFormatter
 
     /** @var array<int, array{website_id: string, channel: string}> store view ID → metadata */
     private ?array $storeViewMap = null;
+
+    /** Store views that failed to format, counted across this instance's lifetime. */
+    private int $formatErrorCount = 0;
 
     public function __construct(
         private Config $config,
@@ -49,6 +56,10 @@ class ProductFormatter
         // Not promoted (no `private`): it is copied into $salableQtyService, so
         // a promoted property would be written-but-never-read.
         ?SalableQtyProxy $salableQty = null,
+        // Render descriptions the way the product page does (directives,
+        // Page Builder). Wired in di.xml; without them the raw HTML is sent.
+        private ?OutputHelper $outputHelper = null,
+        private ?State $appState = null,
     ) {
         $this->salableQtyService = $salableQty;
     }
@@ -99,6 +110,17 @@ class ProductFormatter
         }
 
         return $this->formatStandalone($product, $channelGroups, $eventType);
+    }
+
+    /**
+     * How many store-view formatting errors this instance has swallowed so
+     * far. format() logs and skips a store view that throws, and returns []
+     * when every store view failed; comparing this count before and after a
+     * call tells that apart from a product that is legitimately left out.
+     */
+    public function getFormatErrorCount(): int
+    {
+        return $this->formatErrorCount;
     }
 
     /**
@@ -401,7 +423,6 @@ class ProductFormatter
      */
     private function formatStandalone(Product $product, array $channelGroups, string $eventType = 'product.updated'): array
     {
-        $channels = array_keys($channelGroups);
         $allNames = [];
         $allDescriptions = [];
         $allLinks = [];
@@ -444,11 +465,14 @@ class ProductFormatter
                         false,
                         $storeId
                     );
+                    if (!$this->isEnabled($storeProduct)) {
+                        // Status is website-scoped: disabled in this store
+                        // view, so its visitors don't see the product.
+                        continue;
+                    }
 
                     $names[$language] = $storeProduct->getName();
-                    $descriptions[$language] = $this->stripHtmlForText(
-                        (string) $storeProduct->getDescription()
-                    );
+                    $descriptions[$language] = $this->renderDescription($storeProduct);
                     $links[$language] = $storeProduct->getProductUrl();
                     $attrs = $this->getProductAttributes($storeProduct);
                     $attributes[$language] = $attrs ?: (object) [];
@@ -468,6 +492,7 @@ class ProductFormatter
                         $isFirstStoreView = false;
                     }
                 } catch (\Throwable $e) {
+                    $this->formatErrorCount++;
                     $this->logger->error('Failed to format product for store view', [
                         'product_id' => $product->getId(),
                         'store_id' => $storeId,
@@ -505,7 +530,7 @@ class ProductFormatter
         $data = [
             'identification_number' => 'product-' . $product->getId(),
             'sku' => $product->getSku(),
-            'channels' => $channels,
+            'channels' => array_map('strval', array_keys($allNames)),
             'names' => $allNames,
             'descriptions' => $allDescriptions,
             'links' => $allLinks,
@@ -540,7 +565,6 @@ class ProductFormatter
     private function formatConfigurable(Product $product, array $channelGroups, string $eventType = 'product.updated'): array
     {
         $typeInstance = $product->getTypeInstance();
-        $channels = array_keys($channelGroups);
 
         $allNames = [];
         $allDescriptions = [];
@@ -582,11 +606,14 @@ class ProductFormatter
                         false,
                         $storeId
                     );
+                    if (!$this->isEnabled($storeProduct)) {
+                        // Status is website-scoped: disabled in this store
+                        // view, so its visitors don't see the product.
+                        continue;
+                    }
 
                     $names[$language] = $storeProduct->getName();
-                    $descriptions[$language] = $this->stripHtmlForText(
-                        (string) $storeProduct->getDescription()
-                    );
+                    $descriptions[$language] = $this->renderDescription($storeProduct);
                     $links[$language] = $storeProduct->getProductUrl();
                     $attrs = $this->getProductAttributes($storeProduct);
                     $attributes[$language] = $attrs ?: (object) [];
@@ -610,6 +637,7 @@ class ProductFormatter
                         $isFirstStoreView = false;
                     }
                 } catch (\Throwable $e) {
+                    $this->formatErrorCount++;
                     $this->logger->error('Failed to format configurable product for store view', [
                         'product_id' => $product->getId(),
                         'store_id' => $storeId,
@@ -672,7 +700,7 @@ class ProductFormatter
         // PrestaShop / WooCommerce reference aggregation so all integrations
         // label a backorder-only configurable product identically.
         $parentAvailability = [];
-        foreach ($channels as $ch) {
+        foreach (array_keys($allNames) as $ch) {
             $ch = (string) $ch;
             $status = self::AVAILABILITY_OUT_OF_STOCK;
             foreach ($childEvents as $childEvent) {
@@ -691,7 +719,7 @@ class ProductFormatter
         $data = [
             'identification_number' => 'product-' . $product->getId(),
             'sku' => $product->getSku(),
-            'channels' => $channels,
+            'channels' => array_map('strval', array_keys($allNames)),
             'names' => $allNames,
             'descriptions' => $allDescriptions,
             'links' => $allLinks,
@@ -699,7 +727,7 @@ class ProductFormatter
             'categories' => $allCategories,
             'prices' => $allPrices,
             'availability_statuses' => $parentAvailability,
-            'stock_quantities' => array_fill_keys(array_map('strval', $channels), null),
+            'stock_quantities' => array_fill_keys(array_map('strval', array_keys($allNames)), null),
             'min_order_quantities' => $allMinQty,
             'max_order_quantities' => $allMaxQty,
             'available_for_order' => $this->isAvailableForOrder($product),
@@ -734,7 +762,6 @@ class ProductFormatter
         array $channelGroups,
         string $eventType = 'product.updated',
     ): ?array {
-        $channels = array_keys($channelGroups);
         $allNames = [];
         $allDescriptions = [];
         $allLinks = [];
@@ -789,6 +816,9 @@ class ProductFormatter
                         $storeId
                     );
                     $storeChild->setStoreId($storeId);
+                    if (!$this->isEnabled($storeParent) || !$this->isEnabled($storeChild)) {
+                        continue;
+                    }
 
                     $configurableAttributes = $typeInstance->getConfigurableAttributesAsArray($storeParent);
                     $variantAttributes = [];
@@ -811,9 +841,7 @@ class ProductFormatter
                     }
 
                     $names[$language] = $variantName;
-                    $descriptions[$language] = $this->stripHtmlForText(
-                        (string) $storeParent->getDescription()
-                    );
+                    $descriptions[$language] = $this->renderDescription($storeParent);
                     $links[$language] = $storeParent->getProductUrl();
                     $merged = array_merge(
                         $this->getProductAttributes($storeParent),
@@ -835,6 +863,7 @@ class ProductFormatter
                         $isFirstStoreView = false;
                     }
                 } catch (\Throwable $e) {
+                    $this->formatErrorCount++;
                     $this->logger->error('Failed to format variation for store view', [
                         'child_id' => $child->getId(),
                         'parent_id' => $parent->getId(),
@@ -873,7 +902,7 @@ class ProductFormatter
         $data = [
             'identification_number' => 'variation-' . $child->getId(),
             'sku' => $child->getSku(),
-            'channels' => $channels,
+            'channels' => array_map('strval', array_keys($allNames)),
             'names' => $allNames,
             'descriptions' => $allDescriptions,
             'links' => $allLinks,
@@ -1125,6 +1154,42 @@ class ProductFormatter
     }
 
     /**
+     * The description as the product page shows it: Magento's catalog output
+     * helper resolves {{widget}} / {{block}} / {{media}} directives and Page
+     * Builder content (or escapes the text when HTML isn't allowed on the
+     * storefront). Widget templates only exist in the frontend area, so this
+     * runs in that area; from the admin, CLI or a queue consumer a widget
+     * would otherwise fail and replace the whole description with an error.
+     *
+     * @throws \RuntimeException When the description could not be rendered
+     */
+    private function renderDescription(Product $product): string
+    {
+        $html = (string) $product->getDescription();
+        if ($html === '' || $this->outputHelper === null || $this->appState === null) {
+            return $this->stripHtmlForText($html);
+        }
+
+        $render = fn (): string => (string) $this->outputHelper->productAttribute($product, $html, 'description');
+        try {
+            $area = $this->appState->getAreaCode();
+        } catch (LocalizedException $e) {
+            $area = null;
+        }
+        $rendered = $area === Area::AREA_FRONTEND
+            ? $render()
+            : $this->appState->emulateAreaCode(Area::AREA_FRONTEND, $render);
+
+        if (str_starts_with($rendered, 'Error filtering template')
+            || $rendered === (string) __("We're sorry, an error has occurred while generating this content.")
+        ) {
+            throw new \RuntimeException('Rendering the description failed: ' . mb_substr($rendered, 0, 300));
+        }
+
+        return $this->stripHtmlForText($rendered);
+    }
+
+    /**
      * Strip Magento-specific noise from a raw HTML description, leaving the
      * structural HTML intact for Emporiqa's downstream BeautifulSoup parser
      * to handle (it extracts text with paragraph boundaries via
@@ -1238,6 +1303,11 @@ class ProductFormatter
         }
 
         return null;
+    }
+
+    private function isEnabled(Product $product): bool
+    {
+        return (int) $product->getStatus() === Status::STATUS_ENABLED;
     }
 
     /**

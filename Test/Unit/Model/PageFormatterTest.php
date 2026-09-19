@@ -52,6 +52,7 @@ class PageFormatterTest extends TestCase
             $emulation,
             $filterProvider,
             $logger,
+            $this->frontendState(),
         );
     }
 
@@ -156,5 +157,13 @@ class PageFormatterTest extends TestCase
         $page->method('getStoreId')->willReturn($storeIds);
 
         return $page;
+    }
+
+    private function frontendState(): \Magento\Framework\App\State
+    {
+        $state = $this->createMock(\Magento\Framework\App\State::class);
+        $state->method('getAreaCode')->willReturn('frontend');
+
+        return $state;
     }
 }

@@ -10,5 +10,13 @@
                  topic="emporiqa.stock.sync"
                  destinationType="queue"
                  destination="emporiqa.stock.sync.queue"/>
+        <binding id="emporiqa.sync.full.binding"
+                 topic="emporiqa.sync.full"
+                 destinationType="queue"
+                 destination="emporiqa.sync.full.queue"/>
+        <binding id="emporiqa.sync.live.binding"
+                 topic="emporiqa.sync.live"
+                 destinationType="queue"
+                 destination="emporiqa.sync.live.queue"/>
     </exchange>
 </config>

@@ -19,6 +19,8 @@
         <arguments>
             <argument name="taxHelper" xsi:type="object">Magento\Catalog\Helper\Data</argument>
             <argument name="salableQty" xsi:type="object">Emporiqa\ChatAssistant\Model\Inventory\SalableQtyProxy</argument>
+            <argument name="outputHelper" xsi:type="object">Magento\Catalog\Helper\Output</argument>
+            <argument name="appState" xsi:type="object">Magento\Framework\App\State</argument>
         </arguments>
     </type>
 
@@ -37,20 +39,20 @@
     <!-- Proxy heavy dependencies in CLI commands so they are not instantiated during setup:install -->
     <type name="Emporiqa\ChatAssistant\Console\Command\SyncProductsCommand">
         <arguments>
-            <argument name="config" xsi:type="object">Emporiqa\ChatAssistant\Model\Config\Proxy</argument>
-            <argument name="webhookClient" xsi:type="object">Emporiqa\ChatAssistant\Model\WebhookClient\Proxy</argument>
-            <argument name="productFormatter" xsi:type="object">Emporiqa\ChatAssistant\Model\ProductFormatter\Proxy</argument>
-            <argument name="productCollectionFactory" xsi:type="object">Magento\Catalog\Model\ResourceModel\Product\CollectionFactory\Proxy</argument>
+            <argument name="fullSyncService" xsi:type="object">Emporiqa\ChatAssistant\Model\Sync\FullSyncService\Proxy</argument>
+            <argument name="queueDrainer" xsi:type="object">Emporiqa\ChatAssistant\Model\Sync\QueueDrainer\Proxy</argument>
+            <argument name="idProvider" xsi:type="object">Emporiqa\ChatAssistant\Model\Sync\ItemIdProvider\Proxy</argument>
+            <argument name="eventBuilder" xsi:type="object">Emporiqa\ChatAssistant\Model\Sync\EventBuilder\Proxy</argument>
             <argument name="state" xsi:type="object">Magento\Framework\App\State\Proxy</argument>
         </arguments>
     </type>
 
     <type name="Emporiqa\ChatAssistant\Console\Command\SyncPagesCommand">
         <arguments>
-            <argument name="config" xsi:type="object">Emporiqa\ChatAssistant\Model\Config\Proxy</argument>
-            <argument name="webhookClient" xsi:type="object">Emporiqa\ChatAssistant\Model\WebhookClient\Proxy</argument>
-            <argument name="pageFormatter" xsi:type="object">Emporiqa\ChatAssistant\Model\PageFormatter\Proxy</argument>
-            <argument name="pageCollectionFactory" xsi:type="object">Magento\Cms\Model\ResourceModel\Page\CollectionFactory\Proxy</argument>
+            <argument name="fullSyncService" xsi:type="object">Emporiqa\ChatAssistant\Model\Sync\FullSyncService\Proxy</argument>
+            <argument name="queueDrainer" xsi:type="object">Emporiqa\ChatAssistant\Model\Sync\QueueDrainer\Proxy</argument>
+            <argument name="idProvider" xsi:type="object">Emporiqa\ChatAssistant\Model\Sync\ItemIdProvider\Proxy</argument>
+            <argument name="eventBuilder" xsi:type="object">Emporiqa\ChatAssistant\Model\Sync\EventBuilder\Proxy</argument>
             <argument name="state" xsi:type="object">Magento\Framework\App\State\Proxy</argument>
         </arguments>
     </type>

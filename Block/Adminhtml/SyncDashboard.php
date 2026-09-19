@@ -7,61 +7,36 @@ namespace Emporiqa\ChatAssistant\Block\Adminhtml;
 use Emporiqa\ChatAssistant\Model\Config;
 use Emporiqa\ChatAssistant\Model\Source\ProductAttributes;
 use Emporiqa\ChatAssistant\Model\Source\StoreViews;
+use Emporiqa\ChatAssistant\Model\Sync\FullSyncService;
+use Emporiqa\ChatAssistant\Model\Sync\RunTracker;
+use Emporiqa\ChatAssistant\Model\Sync\SyncMessage;
 use Magento\Backend\Block\Template;
 use Magento\Backend\Block\Template\Context;
 use Magento\Catalog\Model\Product\Attribute\Source\Status as ProductStatus;
 use Magento\Catalog\Model\Product\Visibility;
 use Magento\Catalog\Model\ResourceModel\Product\CollectionFactory as ProductCollectionFactory;
 use Magento\Cms\Model\ResourceModel\Page\CollectionFactory as PageCollectionFactory;
-use Magento\Framework\App\ResourceConnection;
 
 class SyncDashboard extends Template
 {
     /**
-     * Magento's MessageQueue status enum (see vendor/magento/framework/MessageQueue/QueueInterface).
-     * 2 = NEW, 3 = IN_PROGRESS, 5 = ERROR, 6 = RETRY_REQUIRED. Anything in this set
-     * means "still in the queue" — only 4 (COMPLETE) and 7 (TO_BE_DELETED) mean "done".
+     * A queue with waiting messages and no consumer activity for this long
+     * most likely has no consumer running (cron down or consumer crashed).
      */
-    private const STUCK_STATUSES = [2, 3, 5, 6];
-
-    /**
-     * Grace window before a not-yet-processed message counts as "stuck". The
-     * default `cron_consumers_runner` cron runs every minute and processes
-     * up to 1000 messages per run, so a healthy install drains a backlog in
-     * under 2 min. 5 min comfortably exceeds that without false-positiving
-     * a single slow run.
-     */
-    private const STUCK_GRACE_SECONDS = 300;
-
-    private const TOPICS = [
-        'emporiqa.webhook.send',
-        'emporiqa.stock.sync',
-    ];
+    private const STUCK_AFTER_SECONDS = 300;
 
     public function __construct(
         Context $context,
         private Config $config,
         private ProductCollectionFactory $productCollectionFactory,
         private PageCollectionFactory $pageCollectionFactory,
-        private ResourceConnection $resourceConnection,
+        private RunTracker $runTracker,
+        private FullSyncService $fullSyncService,
         private StoreViews $storeViewsSource,
         private ProductAttributes $productAttributesSource,
         array $data = [],
     ) {
         parent::__construct($context, $data);
-    }
-
-    public function getEnabledStoreViewsJson(): string
-    {
-        $storeViews = [];
-        foreach ($this->config->getEnabledStoreViewIds() as $storeId) {
-            $storeViews[] = [
-                'id' => $storeId,
-                'language' => $this->config->getLanguageCode($storeId),
-            ];
-        }
-
-        return json_encode($storeViews, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_THROW_ON_ERROR);
     }
 
     public function getProductCount(): int
@@ -167,50 +142,67 @@ class SyncDashboard extends Template
     }
 
     /**
-     * Stuck-message snapshot for the dashboard banner. Returns
-     * `['count' => int, 'oldest_minutes' => int|null]`. count > 0 means
-     * the queue consumer hasn't drained our messages in time — usually
-     * Magento cron not running, or the consumer crashed.
+     * Queue snapshot for the dashboard banners.
      *
-     * Defensive against missing tables (queue tables only exist when
-     * the merchant has run setup:upgrade after install); returns zeros
-     * on any DB error so a transient outage never breaks the dashboard.
+     * A queue is `stuck` when its messages have been waiting for a while and
+     * no consumer has touched that queue in that time; a large backlog that
+     * is being worked through (e.g. a big full sync) is not stuck. Each queue
+     * is judged on its own, so a dead live-update consumer can't hide behind
+     * a busy full-sync one. `failed` counts messages that failed for good in
+     * the last 24 hours.
      *
-     * @return array{count: int, oldest_minutes: int|null}
+     * Returns zeros on any DB error so a transient outage never breaks the
+     * dashboard.
+     *
+     * @return array{stuck: bool, stuck_consumers: string[], waiting: int, oldest_minutes: int|null, failed: int}
      */
-    public function getStuckQueueStatus(): array
+    public function getQueueStatus(): array
     {
+        $result = ['stuck' => false, 'stuck_consumers' => [], 'waiting' => 0, 'oldest_minutes' => null, 'failed' => 0];
+
         try {
-            $connection = $this->resourceConnection->getConnection();
-            $messageTable = $this->resourceConnection->getTableName('queue_message');
-            $statusTable = $this->resourceConnection->getTableName('queue_message_status');
-
-            $select = $connection->select()
-                ->from(['m' => $messageTable], [])
-                ->joinInner(
-                    ['s' => $statusTable],
-                    'm.id = s.message_id',
-                    [
-                        'count' => 'COUNT(*)',
-                        'oldest' => 'MIN(s.updated_at)',
-                    ]
-                )
-                ->where('m.topic_name IN (?)', self::TOPICS)
-                ->where('s.status IN (?)', self::STUCK_STATUSES)
-                ->where('s.updated_at < ?', date('Y-m-d H:i:s', time() - self::STUCK_GRACE_SECONDS));
-
-            $row = $connection->fetchRow($select);
-            $count = (int) ($row['count'] ?? 0);
-            $oldest = $row['oldest'] ?? null;
-
-            $oldestMinutes = null;
-            if ($oldest) {
-                $oldestMinutes = (int) floor((time() - strtotime($oldest)) / 60);
-            }
-
-            return ['count' => $count, 'oldest_minutes' => $oldestMinutes];
+            $health = $this->runTracker->getQueueHealth();
         } catch (\Throwable $e) {
-            return ['count' => 0, 'oldest_minutes' => null];
+            return $result;
         }
+
+        $oldest = null;
+        foreach ($health as $queue => $stats) {
+            $result['failed'] += $stats['failed_recent'];
+            $age = $stats['oldest_waiting_age'];
+            $lastActivity = $stats['last_activity_age'];
+            $stuck = $stats['waiting'] > 0
+                && $age !== null
+                && $age > self::STUCK_AFTER_SECONDS
+                && ($lastActivity === null || $lastActivity > self::STUCK_AFTER_SECONDS);
+            if (!$stuck) {
+                continue;
+            }
+            $result['stuck'] = true;
+            $result['stuck_consumers'][] = preg_replace('/\.queue$/', '.consumer', $queue);
+            $result['waiting'] += $stats['waiting'];
+            $oldest = max($oldest ?? 0, $age);
+        }
+        $result['oldest_minutes'] = $oldest !== null ? (int) floor($oldest / 60) : null;
+
+        return $result;
+    }
+
+    /**
+     * Current or last full sync of products and pages, so the dashboard can
+     * pick up a sync that is still running after a reload.
+     */
+    public function getSyncStatusJson(): string
+    {
+        $statuses = [];
+        foreach ([SyncMessage::ENTITY_PRODUCTS, SyncMessage::ENTITY_PAGES] as $entity) {
+            try {
+                $statuses[$entity] = $this->fullSyncService->getStatus($entity);
+            } catch (\Throwable $e) {
+                $statuses[$entity] = ['entity' => $entity, 'status' => 'idle'];
+            }
+        }
+
+        return json_encode($statuses, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_THROW_ON_ERROR);
     }
 }

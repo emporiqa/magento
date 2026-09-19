@@ -11,6 +11,7 @@
             <sync>
                 <sync_products>1</sync_products>
                 <sync_pages>1</sync_pages>
+                <delta_sync>0</delta_sync>
                 <brand_attribute/>
             </sync>
             <advanced>

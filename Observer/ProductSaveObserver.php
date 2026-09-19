@@ -5,22 +5,25 @@ declare(strict_types=1);
 namespace Emporiqa\ChatAssistant\Observer;
 
 use Emporiqa\ChatAssistant\Model\Config;
-use Emporiqa\ChatAssistant\Model\ProductFormatter;
 use Emporiqa\ChatAssistant\Model\ProductSyncRegistry;
-use Emporiqa\ChatAssistant\Model\Queue\WebhookPublisher;
+use Emporiqa\ChatAssistant\Model\Queue\SyncPublisher;
+use Emporiqa\ChatAssistant\Model\Sync\SyncMessage;
 use Magento\Catalog\Model\Product;
-use Magento\Catalog\Model\Product\Attribute\Source\Status;
 use Magento\ConfigurableProduct\Model\Product\Type\Configurable;
 use Magento\Framework\Event\Observer;
 use Magento\Framework\Event\ObserverInterface;
 use Psr\Log\LoggerInterface;
 
+/**
+ * Queues a saved product's ID for a live update. The queue consumer loads,
+ * formats and sends it (or sends a delete when the product is disabled), so
+ * saves and bulk imports don't pay the formatting cost.
+ */
 class ProductSaveObserver implements ObserverInterface
 {
     public function __construct(
         private Config $config,
-        private ProductFormatter $productFormatter,
-        private WebhookPublisher $webhookPublisher,
+        private SyncPublisher $syncPublisher,
         private LoggerInterface $logger,
         private ProductSyncRegistry $syncRegistry,
     ) {}
@@ -42,21 +45,15 @@ class ProductSaveObserver implements ObserverInterface
             // this request so the lightweight stock path
             // (StockChangeObserver / SourceItemsSavePlugin), which fires when
             // the product save re-saves the stock item, does NOT also emit a
-            // redundant product.availability event. The full event below
-            // already carries current availability + stock.
+            // redundant product.availability event. The full event built by
+            // the consumer already carries current availability + stock.
             $this->markFullySynced($product);
 
-            // Disabled products are treated as deletes
-            if ((int) $product->getStatus() === Status::STATUS_DISABLED) {
-                $events = $this->productFormatter->formatDisabledAsDelete($product);
-            } else {
-                $isNew = (bool) $product->isObjectNew();
-                $events = $this->productFormatter->format($product, $isNew);
-            }
-
-            if (!empty($events)) {
-                $this->webhookPublisher->publish($events);
-            }
+            $this->syncPublisher->publishLive(
+                SyncMessage::ENTITY_PRODUCTS,
+                [(int) $product->getId()],
+                (bool) $product->isObjectNew()
+            );
         } catch (\Throwable $e) {
             $this->logger->error('Emporiqa: Failed to process product save', [
                 'product_id' => $product->getId(),
