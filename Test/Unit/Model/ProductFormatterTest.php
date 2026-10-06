@@ -6,6 +6,9 @@ namespace Emporiqa\ChatAssistant\Test\Unit\Model;
 
 use Emporiqa\ChatAssistant\Model\Config;
 use Emporiqa\ChatAssistant\Model\ProductFormatter;
+use Emporiqa\ChatAssistant\Model\StorefrontUrl;
+use Magento\Backend\App\Area\FrontNameResolver;
+use Magento\Catalog\Model\Product\Url as ProductUrl;
 use Magento\Catalog\Api\ProductRepositoryInterface;
 use Magento\Catalog\Helper\Data as TaxHelper;
 use Magento\Catalog\Model\Product;
@@ -35,6 +38,7 @@ class ProductFormatterTest extends TestCase
     private ProductRepositoryInterface&MockObject $productRepository;
     private TaxHelper&MockObject $taxHelper;
     private Configurable&MockObject $configurableType;
+    private StorefrontUrl $storefrontUrl;
 
     protected function setUp(): void
     {
@@ -51,6 +55,11 @@ class ProductFormatterTest extends TestCase
         // existing simple/standalone tests are unaffected. Tests that need the
         // child→parent redirect stub getParentIdsByChild themselves.
         $this->configurableType = $this->createMock(Configurable::class);
+        // The frontend URL model stand-in returns each product's own URL, so
+        // the fixtures' getProductUrl() stubs keep defining the link.
+        $this->storefrontUrl = $this->makeStorefrontUrl(
+            fn (Product $product) => $product->getProductUrl()
+        );
 
         $this->config->method('getEnabledStoreViewIds')->willReturn([1]);
         $this->config->method('getLanguageCode')->willReturn('en-us');
@@ -84,6 +93,7 @@ class ProductFormatterTest extends TestCase
             $this->productRepository,
             $this->taxHelper,
             $this->configurableType,
+            storefrontUrl: $this->storefrontUrl,
         );
     }
 
@@ -186,6 +196,7 @@ class ProductFormatterTest extends TestCase
             $this->productRepository,
             $this->taxHelper,
             $this->configurableType,
+            storefrontUrl: $this->storefrontUrl,
         );
 
         $product = $this->createSimpleProduct(42, 'Test', 'SKU-42', 10.0, 10.0);
@@ -316,6 +327,7 @@ class ProductFormatterTest extends TestCase
             $this->productRepository,
             $this->taxHelper,
             $this->configurableType,
+            storefrontUrl: $this->storefrontUrl,
         );
 
         $product = $this->createSimpleProduct(42, 'Multi-Currency', 'SKU-42', 100.0, 80.0);
@@ -378,6 +390,7 @@ class ProductFormatterTest extends TestCase
             $this->productRepository,
             $this->taxHelper,
             $this->configurableType,
+            storefrontUrl: $this->storefrontUrl,
         );
 
         // Configurable parent whose getFinalPrice returns the display-currency
@@ -418,6 +431,7 @@ class ProductFormatterTest extends TestCase
             $this->productRepository,
             $this->taxHelper,
             $this->configurableType,
+            storefrontUrl: $this->storefrontUrl,
         );
 
         $product = $this->createSimpleProduct(42, 'Test', 'SKU-42', 10.0, 10.0);
@@ -534,6 +548,7 @@ class ProductFormatterTest extends TestCase
             $this->taxHelper,
             $this->configurableType,
             $this->createSalableQtyService([['qty' => 0]]),
+            storefrontUrl: $this->storefrontUrl,
         );
 
         $events = $formatter->format($product);
@@ -567,6 +582,7 @@ class ProductFormatterTest extends TestCase
             $this->taxHelper,
             $this->configurableType,
             $this->createSalableQtyService([['qty' => 0]]),
+            storefrontUrl: $this->storefrontUrl,
         );
 
         $events = $formatter->format($product);
@@ -599,6 +615,7 @@ class ProductFormatterTest extends TestCase
             $this->taxHelper,
             $this->configurableType,
             $this->createSalableQtyService([['qty' => 0]]),
+            storefrontUrl: $this->storefrontUrl,
         );
 
         $events = $formatter->format($product);
@@ -612,6 +629,414 @@ class ProductFormatterTest extends TestCase
      *
      * @param array<int, array{qty: float|int}> $salableData
      */
+    /**
+     * A store entering prices without tax but showing them with tax (most EU
+     * stores) must not have the chat quote below the product page: current,
+     * regular and tier prices follow tax/display/type, and the incl/excl pair
+     * still says which is which.
+     */
+    public function testPricesFollowStorefrontTaxDisplay(): void
+    {
+        $formatter = $this->formatterWithTaxConfig(false, 2, 0.2);
+        $tier = $this->createTierPriceStub(32000, 5, 60.0, 0);
+        $product = $this->createSimpleProduct(42, 'Taxed', 'SKU-42', 100.0, 80.0, ['1'], [$tier]);
+        $this->productRepository->method('getById')->willReturn($product);
+        $this->stubUnmanagedStock();
+
+        $price = $formatter->format($product)[0]['data']['prices'][''][0];
+
+        $this->assertEquals(96.0, $price['current_price']);
+        $this->assertEquals(120.0, $price['regular_price']);
+        $this->assertEquals(96.0, $price['price_incl_tax']);
+        $this->assertEquals(80.0, $price['price_excl_tax']);
+        $this->assertEquals([['min_quantity' => 5, 'price' => 72.0]], $price['tier_prices']);
+    }
+
+    /**
+     * "Display both" shows the price with tax first, so that is the price.
+     */
+    public function testDisplayBothQuotesPriceWithTax(): void
+    {
+        $formatter = $this->formatterWithTaxConfig(false, 3, 0.2);
+        $product = $this->createSimpleProduct(42, 'Taxed', 'SKU-42', 80.0, 80.0);
+        $this->productRepository->method('getById')->willReturn($product);
+        $this->stubUnmanagedStock();
+
+        $price = $formatter->format($product)[0]['data']['prices'][''][0];
+
+        $this->assertEquals(96.0, $price['current_price']);
+    }
+
+    /**
+     * Catalog and display on the same basis: prices go out as entered.
+     */
+    public function testPricesUnchangedWhenCatalogAndDisplayAgree(): void
+    {
+        $formatter = $this->formatterWithTaxConfig(false, 1, 0.2);
+        $product = $this->createSimpleProduct(42, 'Taxed', 'SKU-42', 100.0, 80.0);
+        $this->productRepository->method('getById')->willReturn($product);
+        $this->stubUnmanagedStock();
+
+        $price = $formatter->format($product)[0]['data']['prices'][''][0];
+
+        $this->assertEquals(80.0, $price['current_price']);
+        $this->assertEquals(100.0, $price['regular_price']);
+        $this->assertEquals(96.0, $price['price_incl_tax']);
+        $this->assertEquals(80.0, $price['price_excl_tax']);
+    }
+
+    /**
+     * A configurable parent's getFinalPrice() already carries the tax
+     * adjustment when the store shows prices with tax. Its final price value
+     * (the cheapest child's catalog price) is used instead, so the tax is
+     * not added twice and the parent matches its variations.
+     */
+    public function testConfigurableParentPriceIsNotTaxedTwice(): void
+    {
+        $formatter = $this->formatterWithTaxConfig(false, 2, 0.2);
+        $finalPrice = $this->frameworkPrice(50.0);
+        $priceInfo = $this->createMock(\Magento\Framework\Pricing\PriceInfo\Base::class);
+        $priceInfo->method('getPrice')->willReturnMap([['final_price', $finalPrice], ['regular_price', $finalPrice]]);
+
+        // getFinalPrice(): the framework amount, 50 + 20% tax.
+        $product = $this->createConfigurableProductForPriceTest(557, 'SKU-557', 60.0, $priceInfo);
+        $this->productRepository->method('getById')->willReturn($product);
+        $this->stubUnmanagedStock();
+
+        $price = $formatter->format($product)[0]['data']['prices'][''][0];
+
+        $this->assertEquals(60.0, $price['current_price']);
+        $this->assertEquals(60.0, $price['price_incl_tax']);
+        $this->assertEquals(50.0, $price['price_excl_tax']);
+    }
+
+    /**
+     * A tier for NOT LOGGED IN is what a guest pays, so it is public; a
+     * Wholesale tier is not. Two public tiers at one quantity give the lower
+     * (as Magento charges), and a fractional break starts at the next whole
+     * unit.
+     */
+    public function testGuestTiersKeptMergedAndFractionalQuantityRoundedUp(): void
+    {
+        $product = $this->createSimpleProduct(42, 'Tiered', 'SKU-42', 100.0, 100.0, ['1'], [
+            $this->createTierPriceStub(32000, 10, 80.0, 0),
+            $this->createTierPriceStub(0, 10, 78.0, 0),
+            $this->createTierPriceStub(0, 2.5, 95.0, 0),
+            $this->createTierPriceStub(2, 5, 50.0, 0),
+        ]);
+        $this->productRepository->method('getById')->willReturn($product);
+        $this->stubUnmanagedStock();
+
+        $price = $this->formatter->format($product)[0]['data']['prices'][''][0];
+
+        $this->assertEquals([
+            ['min_quantity' => 3, 'price' => 95.0],
+            ['min_quantity' => 10, 'price' => 78.0],
+        ], $price['tier_prices']);
+    }
+
+    /**
+     * A bare product for buildCustomerPriceEntry(): getFinalPrice() records
+     * the quantity and the group it was asked for.
+     *
+     * @param array<int, array{0: int, 1: float}> $finalByGroup group id => [qty asked, price]
+     */
+    private function pricedProduct(array $finalByGroup, array $tiers = [], string $type = 'simple'): Product&MockObject
+    {
+        $product = $this->getMockBuilder(Product::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['getFinalPrice', 'getPrice', 'getTypeId', 'getTierPrices', 'getTypeInstance'])
+            ->getMock();
+        $product->method('getPrice')->willReturn(100.0);
+        $product->method('getTypeId')->willReturn($type);
+        $product->method('getTierPrices')->willReturn($tiers);
+        $product->method('getFinalPrice')->willReturnCallback(function ($qty = null) use ($product, $finalByGroup) {
+            $this->finalPriceCalls[] = [$qty, $product->getData('customer_group_id')];
+            return $finalByGroup[(int) $product->getData('customer_group_id')] ?? 100.0;
+        });
+
+        return $product;
+    }
+
+    /** @var array<int, array{0: mixed, 1: mixed}> */
+    private array $finalPriceCalls = [];
+
+    /**
+     * The final price is asked for one unit as the audience's group: without
+     * a quantity Magento skips a group price (a tier at quantity 1), and in
+     * the admin and cron areas it applies catalog rules only to a product
+     * that names its group. The product page and the cart apply both.
+     */
+    public function testFinalPriceIsForOneUnitAsTheAudiencesGroup(): void
+    {
+        $formatter = $this->formatterWithTaxConfig(false, 1, 0.2);
+        $product = $this->pricedProduct([0 => 95.0, 4 => 88.0]);
+
+        $guest = $formatter->buildCustomerPriceEntry($product, 1, 'USD', new \Emporiqa\ChatAssistant\Model\PriceAudience());
+        $member = $formatter->buildCustomerPriceEntry($product, 1, 'USD', new \Emporiqa\ChatAssistant\Model\PriceAudience(4, 3));
+
+        $this->assertSame([[1, 0], [1, 4]], $this->finalPriceCalls);
+        $this->assertEquals(95.0, $guest['current_price']);
+        $this->assertEquals(88.0, $member['current_price']);
+        $this->assertEquals(100.0, $member['regular_price']);
+        // The group is not left on the (shared, cached) product.
+        $this->assertNull($product->getData('customer_group_id'));
+    }
+
+    /**
+     * A customer gets all-groups tiers and their own group's, never another
+     * group's; a guest gets all-groups and NOT LOGGED IN tiers.
+     */
+    public function testTiersFollowTheAudiencesGroup(): void
+    {
+        $formatter = $this->formatterWithTaxConfig(false, 1, 0.2);
+        $product = $this->pricedProduct([], [
+            $this->createTierPriceStub(32000, 5, 90.0, 0),
+            $this->createTierPriceStub(4, 5, 75.0, 0),
+            $this->createTierPriceStub(0, 10, 85.0, 0),
+            $this->createTierPriceStub(2, 2, 60.0, 0),
+        ]);
+
+        $guest = $formatter->buildCustomerPriceEntry($product, 1, 'USD', new \Emporiqa\ChatAssistant\Model\PriceAudience());
+        $member = $formatter->buildCustomerPriceEntry($product, 1, 'USD', new \Emporiqa\ChatAssistant\Model\PriceAudience(4, 3));
+
+        $this->assertEquals([['min_quantity' => 5, 'price' => 90.0], ['min_quantity' => 10, 'price' => 85.0]], $guest['tier_prices']);
+        $this->assertEquals([['min_quantity' => 5, 'price' => 75.0]], $member['tier_prices']);
+    }
+
+    /**
+     * A grouped product has no tax class of its own, so its "from" price is
+     * taxed as the cheapest child it comes from.
+     */
+    public function testGroupedPriceIsTaxedAsItsCheapestChild(): void
+    {
+        $formatter = $this->formatterWithTaxConfig(false, 2, 0.19);
+        $child = $this->pricedProduct([0 => 80.0]);
+        $grouped = $this->createMock(\Magento\GroupedProduct\Model\Product\Type\Grouped::class);
+        $grouped->method('getAssociatedProducts')->willReturn([$child]);
+        $product = $this->getMockBuilder(Product::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['getFinalPrice', 'getPrice', 'getTypeId', 'getTierPrices', 'getTypeInstance'])
+            ->getMock();
+        $product->method('getFinalPrice')->willReturn(0.0);
+        $product->method('getPrice')->willReturn(0.0);
+        $product->method('getTypeId')->willReturn('grouped');
+        $product->method('getTierPrices')->willReturn([]);
+        $product->method('getTypeInstance')->willReturn($grouped);
+
+        $taxedFor = [];
+        $taxHelper = $this->createMock(TaxHelper::class);
+        $taxHelper->method('getTaxPrice')->willReturnCallback(function ($taxProduct, $price, $incl) use ($child, &$taxedFor) {
+            $taxedFor[] = $taxProduct === $child;
+            return $incl && $taxProduct === $child ? round($price * 1.19, 2) : $price;
+        });
+        $reflection = new \ReflectionProperty(ProductFormatter::class, 'taxHelper');
+        $reflection->setValue($formatter, $taxHelper);
+
+        $entry = $formatter->buildCustomerPriceEntry($product, 1, 'USD', new \Emporiqa\ChatAssistant\Model\PriceAudience());
+
+        $this->assertEquals(95.2, $entry['current_price']);
+        $this->assertNotContains(false, $taxedFor);
+    }
+
+    /**
+     * A formatter whose store reports these tax settings and whose tax helper
+     * applies a flat rate.
+     */
+    private function formatterWithTaxConfig(bool $catalogInclTax, int $displayType, float $taxRate): ProductFormatter
+    {
+        $baseCurrency = $this->createMock(Currency::class);
+        $baseCurrency->method('getRate')->willReturn(1.0);
+        $store = $this->createMock(Store::class);
+        $store->method('getCurrentCurrencyCode')->willReturn('USD');
+        $store->method('getBaseCurrencyCode')->willReturn('USD');
+        $store->method('getAvailableCurrencyCodes')->willReturn(['USD']);
+        $store->method('getBaseCurrency')->willReturn($baseCurrency);
+        $store->method('getWebsiteId')->willReturn('1');
+        $store->method('getConfig')->willReturnMap([
+            ['tax/calculation/price_includes_tax', $catalogInclTax ? '1' : '0'],
+            ['tax/display/type', (string) $displayType],
+        ]);
+        $storeManager = $this->createMock(StoreManagerInterface::class);
+        $storeManager->method('getStore')->willReturn($store);
+
+        $taxHelper = $this->createMock(TaxHelper::class);
+        $taxHelper->method('getTaxPrice')->willReturnCallback(
+            function ($product, $price, $includingTax) use ($catalogInclTax, $taxRate) {
+                if ($catalogInclTax) {
+                    return $includingTax ? $price : round($price / (1 + $taxRate), 2);
+                }
+                return $includingTax ? round($price * (1 + $taxRate), 2) : $price;
+            }
+        );
+
+        return new ProductFormatter(
+            $this->config,
+            $storeManager,
+            $this->stockRegistry,
+            $this->emulation,
+            $this->categoryCollectionFactory,
+            $this->logger,
+            $this->productRepository,
+            $taxHelper,
+            $this->configurableType,
+            storefrontUrl: $this->storefrontUrl,
+        );
+    }
+
+    /**
+     * A StorefrontUrl over a frontend URL model that answers with $urlFor,
+     * on a store whose admin path is "admin_3k05m86".
+     */
+    private function makeStorefrontUrl(callable $urlFor, ?LoggerInterface $logger = null): StorefrontUrl
+    {
+        $productUrl = $this->createMock(ProductUrl::class);
+        $productUrl->method('getProductUrl')->willReturnCallback($urlFor);
+        $frontName = $this->createMock(FrontNameResolver::class);
+        $frontName->method('getFrontName')->willReturn('admin_3k05m86');
+
+        return new StorefrontUrl($productUrl, $frontName, $logger ?? $this->logger);
+    }
+
+    /**
+     * Product links come from the frontend URL model for the store view the
+     * product was loaded in, never from Product::getProductUrl(): run from an
+     * admin save, that one is built by the backend URL model and returns the
+     * admin path plus a secret key. Each website keeps its own link.
+     */
+    public function testLinksComeFromStorefrontModelPerWebsiteEvenInAdminArea(): void
+    {
+        $adminUrl = 'https://shop.test/admin_3k05m86/catalog/product/view/id/42/key/'
+            . str_repeat('ab', 32) . '/';
+        $base = $this->createSimpleProduct(42, 'Thing', 'SKU-42', 10.0, 10.0, ['1', '3'], [], 4, $adminUrl);
+        $eu = $this->createSimpleProduct(42, 'Thing', 'SKU-42', 10.0, 10.0, ['1', '3'], [], 4, $adminUrl);
+        $this->productRepository->method('getById')->willReturnCallback(
+            fn ($id, $edit, $storeId) => $storeId === 4 ? $eu : $base
+        );
+        $this->stubUnmanagedStock();
+
+        $storefrontUrl = $this->makeStorefrontUrl(fn (Product $p) => $p === $eu
+            ? 'https://eu.shop.test/catalog/product/view/id/42/s/thing/'
+            : 'https://shop.test/thing.html');
+        $formatter = $this->multiWebsiteFormatter($storefrontUrl);
+
+        $links = $formatter->format($base)[0]['data']['links'];
+
+        $this->assertSame([
+            'base' => ['en-us' => 'https://shop.test/thing.html'],
+            'eu' => ['de-de' => 'https://eu.shop.test/catalog/product/view/id/42/s/thing/'],
+        ], $links);
+    }
+
+    /**
+     * An admin URL never reaches the payload: it is dropped and logged, and
+     * the channel's links stay a JSON object.
+     */
+    public function testAdminUrlFromUrlModelIsDroppedAndLogged(): void
+    {
+        $product = $this->createSimpleProduct(42, 'Thing', 'SKU-42', 10.0, 10.0);
+        $this->productRepository->method('getById')->willReturn($product);
+        $this->stubUnmanagedStock();
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects($this->once())->method('error')
+            ->with($this->stringContains('dropped an admin URL'));
+        $formatter = new ProductFormatter(
+            $this->config,
+            $this->storeManager,
+            $this->stockRegistry,
+            $this->emulation,
+            $this->categoryCollectionFactory,
+            $this->logger,
+            $this->productRepository,
+            $this->taxHelper,
+            $this->configurableType,
+            storefrontUrl: $this->makeStorefrontUrl(
+                fn () => 'https://shop.test/admin_3k05m86/catalog/product/view/id/42/',
+                $logger
+            ),
+        );
+
+        $data = $formatter->format($product)[0]['data'];
+
+        $this->assertEquals((object) [], $data['links']['']);
+        $this->assertSame('{}', json_encode($data['links']['']));
+    }
+
+    /**
+     * Magento's cart charges min(final price, every tier reached). A tier at
+     * or above the final price, or not below a smaller-quantity tier, never
+     * applies, so it is not sent.
+     */
+    public function testTiersNotBelowFinalPriceOrEarlierTierAreDropped(): void
+    {
+        $product = $this->createSimpleProduct(42, 'Tiered', 'SKU-42', 100.0, 80.0, ['1'], [
+            $this->createTierPriceStub(0, 2, 90.0, 0),
+            $this->createTierPriceStub(0, 3, 80.0, 0),
+            $this->createTierPriceStub(0, 5, 70.0, 0),
+            $this->createTierPriceStub(0, 10, 75.0, 0),
+            $this->createTierPriceStub(0, 20, 60.0, 0),
+        ]);
+        $this->productRepository->method('getById')->willReturn($product);
+        $this->stubUnmanagedStock();
+
+        $price = $this->formatter->format($product)[0]['data']['prices'][''][0];
+
+        $this->assertEquals(80.0, $price['current_price']);
+        $this->assertEquals([
+            ['min_quantity' => 5, 'price' => 70.0],
+            ['min_quantity' => 20, 'price' => 60.0],
+        ], $price['tier_prices']);
+    }
+
+    /**
+     * Two websites: store 1 (website 1, channel "base", en-us) and store 4
+     * (website 3, channel "eu", de-de).
+     */
+    private function multiWebsiteFormatter(StorefrontUrl $storefrontUrl): ProductFormatter
+    {
+        $config = $this->createMock(Config::class);
+        $config->method('getEnabledStoreViewIds')->willReturn([1, 4]);
+        $config->method('getLanguageCode')->willReturnCallback(fn (int $id) => $id === 4 ? 'de-de' : 'en-us');
+        $config->method('getChannel')->willReturnCallback(fn (int $id) => $id === 4 ? 'eu' : 'base');
+        $config->method('getBrandAttribute')->willReturn('');
+
+        $stores = [];
+        foreach ([1 => '1', 4 => '3'] as $storeId => $websiteId) {
+            $baseCurrency = $this->createMock(Currency::class);
+            $baseCurrency->method('getRate')->willReturn(1.0);
+            $store = $this->createMock(Store::class);
+            $store->method('getCurrentCurrencyCode')->willReturn('EUR');
+            $store->method('getBaseCurrencyCode')->willReturn('EUR');
+            $store->method('getAvailableCurrencyCodes')->willReturn(['EUR']);
+            $store->method('getBaseCurrency')->willReturn($baseCurrency);
+            $store->method('getWebsiteId')->willReturn($websiteId);
+            $stores[$storeId] = $store;
+        }
+        $storeManager = $this->createMock(StoreManagerInterface::class);
+        $storeManager->method('getStore')->willReturnCallback(fn ($id = null) => $stores[$id] ?? $stores[1]);
+
+        return new ProductFormatter(
+            $config,
+            $storeManager,
+            $this->stockRegistry,
+            $this->emulation,
+            $this->categoryCollectionFactory,
+            $this->logger,
+            $this->productRepository,
+            $this->taxHelper,
+            $this->configurableType,
+            storefrontUrl: $storefrontUrl,
+        );
+    }
+
+    private function stubUnmanagedStock(): void
+    {
+        $stockItem = $this->createMock(StockItemInterface::class);
+        $stockItem->method('getIsInStock')->willReturn(true);
+        $stockItem->method('getManageStock')->willReturn(false);
+        $this->stockRegistry->method('getStockItem')->willReturn($stockItem);
+    }
+
     private function createSalableQtyService(array $salableData): SalableQtyProxy
     {
         $proxy = $this->createMock(SalableQtyProxy::class);
@@ -648,6 +1073,7 @@ class ProductFormatterTest extends TestCase
             $this->productRepository,
             $this->taxHelper,
             $this->configurableType,
+            storefrontUrl: $this->storefrontUrl,
         );
 
         $product = $this->createSimpleProduct(42, 'Test', 'SKU-42', 10.0, 10.0);
@@ -845,6 +1271,82 @@ class ProductFormatterTest extends TestCase
      */
     public function testConfigurableVariationsAreAvailableForOrderEvenWhenNotVisible(): void
     {
+        $byId = $this->formatTwoChildConfigurable();
+
+        $this->assertTrue(
+            $byId['product-42']['available_for_order'],
+            'Visible configurable parent should be available_for_order'
+        );
+        $this->assertTrue(
+            $byId['variation-101']['available_for_order'],
+            'Not-visible-individually variation must still be available_for_order (orderable via parent)'
+        );
+        $this->assertTrue(
+            $byId['variation-102']['available_for_order'],
+            'Not-visible-individually variation must still be available_for_order (orderable via parent)'
+        );
+    }
+
+    /**
+     * Variations are "Not Visible Individually" by design and are still sent
+     * under a visible parent; a hidden parent sends nothing, as the full sync
+     * does not list it.
+     */
+    public function testNotVisibleVariationsAreSentUnderAVisibleParentOnly(): void
+    {
+        $byId = $this->formatTwoChildConfigurable();
+        $this->assertSame(['product-42', 'variation-101', 'variation-102'], array_keys($byId));
+        $this->assertSame('SKU-CONFIG', $byId['variation-101']['parent_sku']);
+    }
+
+    public function testNotVisibleConfigurableParentIsNotSent(): void
+    {
+        $notVisible = \Magento\Catalog\Model\Product\Visibility::VISIBILITY_NOT_VISIBLE;
+
+        $this->assertSame([], $this->formatTwoChildConfigurable($notVisible));
+    }
+
+    /**
+     * A variation carries only its own data: Emporiqa takes descriptions,
+     * categories and brands from the parent and resets variation_attributes and
+     * is_parent, so none of them is sent for a variation. The parent keeps them.
+     */
+    public function testVariationPayloadOmitsFieldsTheParentProvides(): void
+    {
+        $byId = $this->formatTwoChildConfigurable();
+
+        foreach (['variation-101', 'variation-102'] as $id) {
+            foreach (['descriptions', 'categories', 'brands', 'variation_attributes', 'is_parent'] as $dropped) {
+                $this->assertArrayNotHasKey($dropped, $byId[$id], "$id must not send $dropped");
+            }
+            foreach ([
+                'identification_number', 'sku', 'parent_sku', 'channels', 'names', 'links', 'attributes',
+                'prices', 'availability_statuses', 'stock_quantities', 'images', 'min_order_quantities',
+                'max_order_quantities', 'available_for_order', 'condition', 'is_virtual',
+            ] as $kept) {
+                $this->assertArrayHasKey($kept, $byId[$id], "$id must send $kept");
+            }
+            $this->assertSame('SKU-CONFIG', $byId[$id]['parent_sku']);
+        }
+        $this->assertSame('Configurable Product', $byId['variation-101']['names']['']['en-us']);
+
+        $parent = $byId['product-42'];
+        $this->assertTrue($parent['is_parent']);
+        $this->assertNull($parent['parent_sku']);
+        $this->assertSame('Desc', $parent['descriptions']['']['en-us']);
+        foreach (['categories', 'variation_attributes'] as $key) {
+            $this->assertArrayHasKey($key, $parent);
+        }
+    }
+
+    /**
+     * Format a configurable (id 42, SKU-CONFIG) with two not-visible children
+     * 101 and 102; the events' data keyed by identification_number.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private function formatTwoChildConfigurable(int $parentVisibility = 4): array
+    {
         $notVisible = \Magento\Catalog\Model\Product\Visibility::VISIBILITY_NOT_VISIBLE;
         $child1 = $this->createSimpleProduct(101, 'Child 1', 'SKU-C1', 50.0, 50.0, ['1'], [], $notVisible);
         $child2 = $this->createSimpleProduct(102, 'Child 2', 'SKU-C2', 60.0, 60.0, ['1'], [], $notVisible);
@@ -879,7 +1381,7 @@ class ProductFormatterTest extends TestCase
         $parent->method('getProductUrl')->willReturn('https://shop.test/product/SKU-CONFIG');
         $parent->method('getDescription')->willReturn('Desc');
         $parent->method('getStatus')->willReturn(1);
-        $parent->method('getVisibility')->willReturn(4);
+        $parent->method('getVisibility')->willReturn($parentVisibility);
         $parent->method('isAvailable')->willReturn(true);
         $parent->method('getCategoryIds')->willReturn([]);
         $parent->method('getAttributeText')->willReturn(null);
@@ -912,25 +1414,12 @@ class ProductFormatterTest extends TestCase
             }
         );
 
-        $events = $this->formatter->format($parent);
-
         $byId = [];
-        foreach ($events as $event) {
+        foreach ($this->formatter->format($parent) as $event) {
             $byId[$event['data']['identification_number']] = $event['data'];
         }
 
-        $this->assertTrue(
-            $byId['product-42']['available_for_order'],
-            'Visible configurable parent should be available_for_order'
-        );
-        $this->assertTrue(
-            $byId['variation-101']['available_for_order'],
-            'Not-visible-individually variation must still be available_for_order (orderable via parent)'
-        );
-        $this->assertTrue(
-            $byId['variation-102']['available_for_order'],
-            'Not-visible-individually variation must still be available_for_order (orderable via parent)'
-        );
+        return $byId;
     }
 
     /**
@@ -1108,19 +1597,20 @@ class ProductFormatterTest extends TestCase
         $this->assertEquals(30.0, $prices[0]['regular_price']);
     }
 
-    public function testBundleProductPricingUsesMinimalPrice(): void
+    /**
+     * A dynamic bundle has no price of its own: the bundle price model's
+     * minimum is the cheapest configuration in base currency, on the
+     * catalog's tax basis, and it is never quoted as reduced. Its pricing
+     * framework amount is not used: its currency depends on the area.
+     */
+    public function testDynamicBundleUsesItsPriceModelMinimum(): void
     {
-        $minimalAmount = $this->createMock(\Magento\Framework\Pricing\Amount\AmountInterface::class);
-        $minimalAmount->method('getValue')->willReturn(45.0);
-
-        $finalPrice = $this->getMockBuilder(\Magento\Bundle\Pricing\Price\FinalPrice::class)
+        $priceModel = $this->getMockBuilder(\Magento\Bundle\Model\Product\Price::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['getMinimalPrice'])
+            ->onlyMethods(['getTotalPrices'])
             ->getMock();
-        $finalPrice->method('getMinimalPrice')->willReturn($minimalAmount);
-
-        $priceInfo = $this->createMock(\Magento\Framework\Pricing\PriceInfo\Base::class);
-        $priceInfo->method('getPrice')->with('final_price')->willReturn($finalPrice);
+        // Catalog prices without tax here, so the minimum is asked without tax.
+        $priceModel->method('getTotalPrices')->with($this->anything(), 'min', false, true)->willReturn(45.0);
 
         $product = $this->getMockBuilder(Product::class)
             ->disableOriginalConstructor()
@@ -1129,7 +1619,7 @@ class ProductFormatterTest extends TestCase
                 'getId', 'getName', 'getSku', 'getPrice', 'getFinalPrice',
                 'getTypeId', 'getTypeInstance', 'getProductUrl', 'getStatus',
                 'isAvailable', 'getCategoryIds', 'getAttributeText', 'getAttributes',
-                'getMediaGalleryImages', 'setStoreId', 'getTierPrices', 'getPriceInfo',
+                'getMediaGalleryImages', 'setStoreId', 'getTierPrices', 'getPriceModel',
                 'getWebsiteIds',
             ])
             ->getMock();
@@ -1140,7 +1630,7 @@ class ProductFormatterTest extends TestCase
         $product->method('getPrice')->willReturn(0.0);
         $product->method('getFinalPrice')->willReturn(0.0);
         $product->method('getTypeId')->willReturn('bundle');
-        $product->method('getPriceInfo')->willReturn($priceInfo);
+        $product->method('getPriceModel')->willReturn($priceModel);
         $product->method('getProductUrl')->willReturn('https://shop.test/product/SKU-BUNDLE');
         $product->method('getDescription')->willReturn('Bundle desc');
         $product->method('getStatus')->willReturn(1);
@@ -1166,6 +1656,7 @@ class ProductFormatterTest extends TestCase
         $prices = $events[0]['data']['prices'][''];
         $this->assertNotEmpty($prices, 'Bundle product should have price entries from PriceInfo');
         $this->assertEquals(45.0, $prices[0]['current_price']);
+        $this->assertArrayNotHasKey('regular_price', $prices[0]);
     }
 
     public function testConfigurableParentOutOfStockWithNoEnabledChildren(): void
@@ -1375,51 +1866,67 @@ class ProductFormatterTest extends TestCase
         $this->assertTrue($events[0]['data']['is_virtual']);
     }
 
-    public function testAvailableForOrderFalseWhenNotVisibleIndividually(): void
+    /**
+     * A standalone product that is "Not Visible Individually" is not sent:
+     * the full sync does not list it, so a live save that sent it would be
+     * deleted again by the next full sync's reconciliation (and re-added by
+     * the next save). The empty result makes the live path send a delete.
+     */
+    public function testNotVisibleIndividuallyStandaloneProductIsNotSent(): void
     {
-        // Visibility "not visible individually" (1) means no public buy path.
-        $product = $this->createSimpleProduct(42, 'Hidden Item', 'SKU-42', 10.0, 10.0);
-        $product = $this->getMockBuilder(Product::class)
-            ->disableOriginalConstructor()
-            ->addMethods(['getDescription'])
-            ->onlyMethods([
-                'getId', 'getName', 'getSku', 'getPrice', 'getFinalPrice',
-                'getTypeId', 'getProductUrl', 'getStatus', 'isAvailable',
-                'getCategoryIds', 'getAttributeText', 'getAttributes',
-                'getMediaGalleryImages', 'setStoreId', 'getTierPrices',
-                'getWebsiteIds', 'getVisibility', 'getData',
-            ])
-            ->getMock();
-        $product->method('getId')->willReturn(42);
-        $product->method('getName')->willReturn('Hidden Item');
-        $product->method('getSku')->willReturn('SKU-42');
-        $product->method('getPrice')->willReturn(10.0);
-        $product->method('getFinalPrice')->willReturn(10.0);
-        $product->method('getTypeId')->willReturn('simple');
-        $product->method('getProductUrl')->willReturn('https://shop.test/product/SKU-42');
-        $product->method('getDescription')->willReturn('<p>Hidden</p>');
-        $product->method('getStatus')->willReturn(1);
-        $product->method('getVisibility')->willReturn(\Magento\Catalog\Model\Product\Visibility::VISIBILITY_NOT_VISIBLE);
-        $product->method('getData')->willReturn(null);
-        $product->method('isAvailable')->willReturn(true);
-        $product->method('getCategoryIds')->willReturn([]);
-        $product->method('getAttributeText')->willReturn(null);
-        $product->method('getAttributes')->willReturn([]);
-        $product->method('getMediaGalleryImages')->willReturn(null);
-        $product->method('setStoreId')->willReturnSelf();
-        $product->method('getTierPrices')->willReturn([]);
-        $product->method('getWebsiteIds')->willReturn(['1']);
-
+        $notVisible = \Magento\Catalog\Model\Product\Visibility::VISIBILITY_NOT_VISIBLE;
+        $product = $this->createSimpleProduct(42, 'Hidden Item', 'SKU-42', 10.0, 10.0, visibility: $notVisible);
         $this->productRepository->method('getById')->willReturn($product);
+        $this->stubUnmanagedStock();
 
-        $stockItem = $this->createMock(StockItemInterface::class);
-        $stockItem->method('getIsInStock')->willReturn(true);
-        $stockItem->method('getManageStock')->willReturn(false);
-        $this->stockRegistry->method('getStockItem')->willReturn($stockItem);
+        $this->assertSame([], $this->formatter->format($product));
+        $this->assertSame(0, $this->formatter->getFormatErrorCount());
+    }
 
-        $events = $this->formatter->format($product);
+    /**
+     * Visibility is per store view: a product hidden in one store view is sent
+     * with the store views that show it, and a product made visible again is
+     * sent again.
+     */
+    public function testProductIsSentOnlyForTheStoreViewsThatShowIt(): void
+    {
+        $config = $this->createMock(Config::class);
+        $config->method('getEnabledStoreViewIds')->willReturn([1, 2]);
+        $config->method('getLanguageCode')->willReturnCallback(fn (int $storeId) => $storeId === 1 ? 'en-us' : 'de-de');
+        $config->method('getChannel')->willReturn('');
+        $formatter = new ProductFormatter(
+            $config,
+            $this->storeManager,
+            $this->stockRegistry,
+            $this->emulation,
+            $this->categoryCollectionFactory,
+            $this->logger,
+            $this->productRepository,
+            $this->taxHelper,
+            $this->configurableType,
+            storefrontUrl: $this->storefrontUrl,
+        );
 
-        $this->assertFalse($events[0]['data']['available_for_order']);
+        $notVisible = \Magento\Catalog\Model\Product\Visibility::VISIBILITY_NOT_VISIBLE;
+        $visible = $this->createSimpleProduct(42, 'Item', 'SKU-42', 10.0, 10.0);
+        $hidden = $this->createSimpleProduct(42, 'Item', 'SKU-42', 10.0, 10.0, visibility: $notVisible);
+        $hiddenIn = [2];
+        $this->productRepository->method('getById')->willReturnCallback(
+            function ($id, $edit = false, $storeId = null) use ($visible, $hidden, &$hiddenIn) {
+                return in_array($storeId, $hiddenIn, true) ? $hidden : $visible;
+            }
+        );
+        $this->stubUnmanagedStock();
+
+        $events = $formatter->format($visible);
+        $this->assertSame(['en-us'], array_keys($events[0]['data']['names']['']));
+
+        $hiddenIn = [1, 2];
+        $this->assertSame([], $formatter->format($visible));
+
+        $hiddenIn = [];
+        $events = $formatter->format($visible);
+        $this->assertSame(['en-us', 'de-de'], array_keys($events[0]['data']['names']['']));
     }
 
     // --- formatAvailability() — lightweight stock/availability events ---
@@ -1481,6 +1988,7 @@ class ProductFormatterTest extends TestCase
             $this->productRepository,
             $this->taxHelper,
             $this->configurableType,
+            storefrontUrl: $this->storefrontUrl,
         );
 
         $product = $this->createSimpleProduct(42, 'Test', 'SKU-42', 10.0, 10.0);
@@ -1746,7 +2254,7 @@ class ProductFormatterTest extends TestCase
         return $parent;
     }
 
-    private function createSimpleProduct(int $id, string $name, string $sku, float $price, float $finalPrice, array $websiteIds = ['1'], array $tierPrices = [], int $visibility = 4): Product&MockObject
+    private function createSimpleProduct(int $id, string $name, string $sku, float $price, float $finalPrice, array $websiteIds = ['1'], array $tierPrices = [], int $visibility = 4, ?string $ownUrl = null): Product&MockObject
     {
         $product = $this->getMockBuilder(Product::class)
             ->disableOriginalConstructor()
@@ -1766,7 +2274,7 @@ class ProductFormatterTest extends TestCase
         $product->method('getPrice')->willReturn($price);
         $product->method('getFinalPrice')->willReturn($finalPrice);
         $product->method('getTypeId')->willReturn('simple');
-        $product->method('getProductUrl')->willReturn('https://shop.test/product/' . $sku);
+        $product->method('getProductUrl')->willReturn($ownUrl ?? 'https://shop.test/product/' . $sku);
         $product->method('getDescription')->willReturn('<p>A test product</p>');
         $product->method('getStatus')->willReturn(1);
         $product->method('getVisibility')->willReturn($visibility); // default 4 = VISIBILITY_BOTH (catalog + search)
@@ -1795,7 +2303,19 @@ class ProductFormatterTest extends TestCase
      * building. We achieve that by stubbing getTypeInstance to return an
      * object that yields no children — see formatConfigurable's children loop.
      */
-    private function createConfigurableProductForPriceTest(int $id, string $sku, float $finalPriceInDisplayCurrency): Product&MockObject
+    /** A pricing-framework price whose amount, without adjustments, is $baseAmount. */
+    private function frameworkPrice(float $baseAmount): \Magento\Framework\Pricing\Price\PriceInterface&MockObject
+    {
+        $amount = $this->createMock(\Magento\Framework\Pricing\Amount\AmountInterface::class);
+        $amount->method('getBaseAmount')->willReturn($baseAmount);
+        $price = $this->createMock(\Magento\Framework\Pricing\Price\PriceInterface::class);
+        $price->method('getValue')->willReturn($baseAmount);
+        $price->method('getAmount')->willReturn($amount);
+
+        return $price;
+    }
+
+    private function createConfigurableProductForPriceTest(int $id, string $sku, float $finalPriceInDisplayCurrency, ?MockObject $priceInfo = null): Product&MockObject
     {
         $typeInstance = $this->createMock(\Magento\ConfigurableProduct\Model\Product\Type\Configurable::class);
         $typeInstance->method('getUsedProducts')->willReturn([]);
@@ -1809,17 +2329,24 @@ class ProductFormatterTest extends TestCase
                 'getTypeId', 'getProductUrl', 'getStatus', 'isAvailable',
                 'getCategoryIds', 'getAttributeText', 'getAttributes',
                 'getMediaGalleryImages', 'setStoreId', 'getTierPrices',
-                'getWebsiteIds', 'getTypeInstance',
+                'getWebsiteIds', 'getTypeInstance', 'getPriceInfo',
             ])
             ->getMock();
 
+        if ($priceInfo === null) {
+            // Same value as getFinalPrice(): the currency test needs no tax.
+            $finalPrice = $this->frameworkPrice($finalPriceInDisplayCurrency);
+            $priceInfo = $this->createMock(\Magento\Framework\Pricing\PriceInfo\Base::class);
+            $priceInfo->method('getPrice')->willReturn($finalPrice);
+        }
+        $product->method('getPriceInfo')->willReturn($priceInfo);
         $product->method('getId')->willReturn($id);
         $product->method('getName')->willReturn('Configurable ' . $sku);
         $product->method('getSku')->willReturn($sku);
         $product->method('getPrice')->willReturn(0.0);
         $product->method('getFinalPrice')->willReturn($finalPriceInDisplayCurrency);
         $product->method('getTypeId')->willReturn('configurable');
-        $product->method('getProductUrl')->willReturn('https://shop.test/product/' . $sku);
+        $product->method('getProductUrl')->willReturn($ownUrl ?? 'https://shop.test/product/' . $sku);
         $product->method('getDescription')->willReturn('');
         $product->method('getStatus')->willReturn(1);
         $product->method('isAvailable')->willReturn(true);

@@ -8,6 +8,7 @@ use Emporiqa\ChatAssistant\Model\PageFormatter;
 use Emporiqa\ChatAssistant\Model\ProductFormatter;
 use Magento\Catalog\Api\ProductRepositoryInterface;
 use Magento\Catalog\Model\Product;
+use Magento\Catalog\Model\Product\Attribute\Source\Status;
 use Magento\Catalog\Model\ResourceModel\Product\CollectionFactory as ProductCollectionFactory;
 use Magento\Cms\Api\Data\PageInterface;
 use Magento\Cms\Api\PageRepositoryInterface;
@@ -34,6 +35,8 @@ class EventBuilder
         private PageRepositoryInterface $pageRepository,
         private PageFormatter $pageFormatter,
         private LoggerInterface $logger,
+        // Wired in di.xml; without it no variation save is coalesced.
+        private ?RunTracker $runTracker = null,
     ) {}
 
     /**
@@ -104,6 +107,9 @@ class EventBuilder
     {
         $events = [];
         $failed = [];
+        // Configurable parents whose whole family this build sends or a later
+        // message will send (see coversVariation()).
+        $familiesSent = [];
 
         foreach ($ids as $id) {
             try {
@@ -119,7 +125,14 @@ class EventBuilder
             }
 
             try {
-                array_push($events, ...$this->formatLiveProduct($product, $created));
+                $parentIds = array_map('intval', (array) $this->configurableType->getParentIdsByChild((int) $id));
+                if ($this->coversVariation($product, $parentIds, $ids, $familiesSent)) {
+                    continue;
+                }
+                array_push($events, ...$this->formatLiveProduct($product, $created, $parentIds));
+                foreach ($parentIds ?: [(int) $id] as $familyId) {
+                    $familiesSent[$familyId] = true;
+                }
             } catch (\Throwable $e) {
                 $failed['product-' . $id] = $e->getMessage();
                 $this->logFailure('product', (int) $id, $e);
@@ -130,18 +143,57 @@ class EventBuilder
     }
 
     /**
+     * Whether an enabled variation's change already goes out with its
+     * parents' families: they were formatted earlier in this build, come
+     * later in this message, or are waiting in the queue untouched (so they
+     * will be formatted after this change). Creating a configurable saves
+     * every new child and then the parent; without this each child sent the
+     * whole family once more. A disabled variation is never skipped: only its
+     * own message sends its delete.
+     *
+     * @param Product $product The changed product
+     * @param int[] $parentIds Its configurable parents
+     * @param int[] $messageIds Every ID of the message being built
+     * @param array $familiesSent Parent ID => true for each family this build already sent
+     * @return bool
+     */
+    private function coversVariation(Product $product, array $parentIds, array $messageIds, array $familiesSent): bool
+    {
+        if (empty($parentIds) || (int) $product->getStatus() !== Status::STATUS_ENABLED) {
+            return false;
+        }
+
+        $open = array_diff($parentIds, array_keys($familiesSent), array_map('intval', $messageIds));
+        if (empty($open)) {
+            return true;
+        }
+        if ($this->runTracker === null) {
+            return false;
+        }
+
+        try {
+            return empty(array_diff($open, $this->runTracker->findWaitingLiveProductIds($open)));
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
+    /**
      * The current state of a changed product. The formatter leaves out store
      * views where the product is disabled (status is website-scoped), and
      * returns a configurable variation inside its parent's events. Whatever
      * is visible in no enabled store view any more is deleted.
      *
+     * @param Product $product
+     * @param bool $created
+     * @param int[] $parentIds The product's configurable parents
      * @return array<int, array<string, mixed>>
      */
-    private function formatLiveProduct(Product $product, bool $created): array
+    private function formatLiveProduct(Product $product, bool $created, array $parentIds): array
     {
         $id = (int) $product->getId();
 
-        if (!empty($this->configurableType->getParentIdsByChild($id))) {
+        if (!empty($parentIds)) {
             $events = $this->formatProduct($product, false);
             foreach ($events as $event) {
                 if (($event['data']['identification_number'] ?? null) === 'variation-' . $id) {

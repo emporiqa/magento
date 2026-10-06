@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Emporiqa\ChatAssistant\Controller\Adminhtml\Sync;
 
+use Emporiqa\ChatAssistant\Model\ConnectService;
 use Emporiqa\ChatAssistant\Model\ProductFormatter;
 use Emporiqa\ChatAssistant\Model\WebhookClient;
 use Magento\Backend\App\Action;
@@ -25,6 +26,7 @@ class TestConnection extends Action implements HttpPostActionInterface
         private ProductFormatter $productFormatter,
         private ProductCollectionFactory $productCollectionFactory,
         private JsonFactory $jsonFactory,
+        private ConnectService $connectService,
     ) {
         parent::__construct($context);
     }
@@ -50,6 +52,15 @@ class TestConnection extends Action implements HttpPostActionInterface
         }
 
         $result = $this->webhookClient->dryRun($events);
+        if (!empty($result['success']) && is_array($result['dry_run'] ?? null)) {
+            // A connected store learns here, without reconnecting, whether
+            // Emporiqa offers ready-made rules and which are live.
+            $this->connectService->storeRulesStatus($result['dry_run']);
+        }
+        $clockWarning = WebhookClient::clockWarning($result['clock_skew'] ?? null);
+        if ($clockWarning !== null) {
+            $result['clock_warning'] = $clockWarning;
+        }
         $result['product_used'] = [
             'id' => (int) $product->getId(),
             'sku' => $product->getSku(),

@@ -97,13 +97,25 @@
     return key;
   }
 
+  /**
+   * Magento's REST API treats a session cookie as the signed-in customer
+   * only on an AJAX request (Magento_Webapi's CustomerSessionUserContext
+   * plugin). Without this header the request runs as a guest, and saving a
+   * signed-in customer's cart fails with "Invalid state change requested".
+   */
+  var AJAX_HEADER = { 'X-Requested-With': 'XMLHttpRequest' };
+
+  function getJson(url) {
+    return fetch(url, { credentials: 'same-origin', headers: AJAX_HEADER });
+  }
+
   async function postJson(url, body) {
     return fetch(url, {
       method: 'POST',
-      headers: {
+      headers: Object.assign({
         'Content-Type': 'application/json',
         'X-Emporiqa-Form-Key': getFormKey()
-      },
+      }, AJAX_HEADER),
       credentials: 'same-origin',
       body: JSON.stringify(body || {})
     });
@@ -217,7 +229,7 @@
   }
 
   async function viewCart() {
-    var response = await fetch(baseUrl, { credentials: 'same-origin' });
+    var response = await getJson(baseUrl);
     if (!response.ok) {
       return buildResponse(false, { error: 'Failed to load cart' });
     }
@@ -225,7 +237,7 @@
   }
 
   async function goToCheckout() {
-    var response = await fetch(baseUrl + '/checkout-url', { credentials: 'same-origin' });
+    var response = await getJson(baseUrl + '/checkout-url');
     if (!response.ok) {
       return buildResponse(false, { error: 'Cart is empty' });
     }

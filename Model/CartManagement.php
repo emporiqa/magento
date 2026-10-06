@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Emporiqa\ChatAssistant\Model;
 
 use Emporiqa\ChatAssistant\Api\CartManagementInterface;
-use Magento\Catalog\Api\ProductRepositoryInterface;
 use Magento\Catalog\Model\Product;
 use Magento\Checkout\Model\Session as CheckoutSession;
 use Magento\ConfigurableProduct\Model\ResourceModel\Product\Type\Configurable as ConfigurableTypeResource;
@@ -21,12 +20,12 @@ class CartManagement implements CartManagementInterface
     public function __construct(
         private CheckoutSession $checkoutSession,
         private CartRepositoryInterface $cartRepository,
-        private ProductRepositoryInterface $productRepository,
         private StoreManagerInterface $storeManager,
         private RequestInterface $request,
         private UrlInterface $urlBuilder,
         private LoggerInterface $logger,
         private ConfigurableTypeResource $configurableTypeResource,
+        private StorefrontProducts $storefrontProducts,
     ) {}
 
     public function getCart(): array
@@ -243,16 +242,26 @@ class CartManagement implements CartManagementInterface
     /**
      * Resolve product ID (could be "product-{id}" or "variation-{id}" from Emporiqa)
      * and add to quote. For configurable product children, resolves super_attribute.
+     *
+     * Only what a shopper of the quote's store view could add from the
+     * storefront: a product on that website, enabled, and visible itself or,
+     * for a variation, through a visible configurable parent on that website.
      */
     private function addProductToQuote(Quote $quote, int $productId, float $quantity): void
     {
-        $storeId = (int) $this->storeManager->getStore()->getId();
-        $product = $this->productRepository->getById($productId, false, $storeId);
+        $storeId = (int) $quote->getStoreId() ?: (int) $this->storeManager->getStore()->getId();
+        $product = $this->storefrontProducts->load($productId, $storeId);
+        $parentProduct = $this->storefrontProducts->visibleParent(
+            $this->getConfigurableParentIds($productId),
+            $storeId
+        );
+        if ($product === null || ($parentProduct === null && !$this->storefrontProducts->isVisible($product))) {
+            throw new \Magento\Framework\Exception\LocalizedException(
+                __('This product is not available in this store.')
+            );
+        }
 
-        $parentIds = $this->getConfigurableParentIds($productId);
-
-        if (!empty($parentIds)) {
-            $parentProduct = $this->productRepository->getById((int) $parentIds[0], false, $storeId);
+        if ($parentProduct !== null) {
             $typeInstance = $parentProduct->getTypeInstance();
             $configurableAttributes = $typeInstance->getConfigurableAttributesAsArray($parentProduct);
 

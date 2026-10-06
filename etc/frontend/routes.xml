@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<!--
+ ~ Storefront routes: /emporiqa/action/{orderstatus,customerprices,verify} (ready-made rules,
+ ~ signed server-to-server calls) and /emporiqa/token (the customer token).
+ -->
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="urn:magento:framework:App/etc/routes.xsd">
+    <router id="standard">
+        <route id="emporiqa" frontName="emporiqa">
+            <module name="Emporiqa_ChatAssistant"/>
+        </route>
+    </router>
+</config>

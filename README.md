@@ -2,7 +2,7 @@
 
 The [Emporiqa](https://emporiqa.com) AI chatbot for Magento 2 (Open Source and Adobe Commerce) reads the question your search bar cannot: say a shopper types something like "waterproof, under $150, in stock in my size", and your search returns 200 results with none of them matching. Emporiqa is an online salesperson that closes sales in your store: shoppers describe what they need or upload a photo of something they like, it finds matching products from your catalog, handles objections like "too expensive" with alternatives instead of a discount, answers questions from your CMS pages, and walks shoppers to cart and checkout in 65+ languages. This module syncs your product catalog and CMS pages to Emporiqa, embeds the chat widget on your storefront, and exposes endpoints for in-chat cart operations and order tracking.
 
-[![Emporiqa chat widget recommending wireless headphones from the store's catalog, with a product card showing price, stock, and an add-to-cart button](docs/images/product-search.jpg)](https://demo.emporiqa.com)
+[![Emporiqa chat widget open on a storefront, answering which noise cancelling headphones under 400 euros suit long flights: it names the Sennheiser Momentum 4 for up to 60 hours with ANC and the Sony WH-1000XM5 at 250 g, and shows both as product cards with photo, price and a Cart button, above a message box with a photo button and a voice button](docs/images/lead-answer.webp)](https://demo.emporiqa.com)
 
 - **Integration overview**: [emporiqa.com/integrations/magento/](https://emporiqa.com/integrations/magento/)
 - **Full documentation**: [emporiqa.com/docs/magento/](https://emporiqa.com/docs/magento/) (architecture, webhook payload reference, CLI commands, sync sessions, plugin and DI customization, troubleshooting)
@@ -11,7 +11,7 @@ The [Emporiqa](https://emporiqa.com) AI chatbot for Magento 2 (Open Source and A
 
 ## Requirements
 
-- Magento 2.4.4+ (Open Source or Adobe Commerce)
+- Magento 2.4.4+ (Open Source or Adobe Commerce). Tested on 2.4.4-p13 with PHP 8.1 and on 2.4.9 with PHP 8.4
 - PHP 8.1+
 - Magento's MySQL message queue (the default `db` connection) with cron or running queue consumers. The Emporiqa topics must stay on `db` even if other topics use RabbitMQ
 - An [Emporiqa account](https://emporiqa.com/platform/create-store/). Sign up with no card; $25 of signup credit (~100 free conversations) auto-applied
@@ -43,7 +43,7 @@ Download from the [Adobe Commerce Marketplace](https://commercemarketplace.adobe
 
 **Prefer to paste credentials yourself?** Open **Stores > Configuration > Emporiqa > Chat Assistant** and expand **Manual credentials (advanced)**. Paste a **Store ID** and **Connection Secret** from your Emporiqa dashboard under **Settings > Integration > Integration overview**. Use this path when the one-click handshake cannot finish (corporate proxy, no outbound HTTPS from the admin, or restoring a backup). Both flows reach the same place.
 
-For order tracking, copy the **Order Tracking URL** shown on the configuration page and paste it into your Emporiqa dashboard under **Settings > Integration > Order tracking** (the URL is also auto-derived by one-click connect on most setups).
+For "Where is my order?", add the **Order status** rule in Emporiqa (**Settings > Rules**, or **Open in Emporiqa** under **Ready-made rules** on the configuration page). If Emporiqa asks for the address, copy the **Order status address** shown under **Ready-made rules** into the rule. Stores set up before 1.4.0 keep their **Order Tracking URL** working until they switch.
 
 ## Configuration
 
@@ -55,7 +55,8 @@ All settings live at **Stores > Configuration > Emporiqa > Chat Assistant**. The
 | Connection Secret | HMAC-SHA256 signing key, stored encrypted (filled automatically by one-click connect) | (none) |
 | Enabled Store Views | Store views to sync and show the widget on | Every active store view |
 | Brand Attribute | Product attribute holding the brand or manufacturer. Leave empty only if your catalog has no brand concept | (none) |
-| Order Tracking URL | Read-only endpoint to paste into your Emporiqa dashboard | auto-generated |
+| Order status address | Read-only address for the Order status rule in Emporiqa, under **Ready-made rules** (shown once Emporiqa offers rules to the store) | auto-generated |
+| Order Tracking URL | The older order lookup, kept for stores that set it up before 1.4.0; the Order status rule replaces it | auto-generated |
 | Sync Products | Real-time product sync | On |
 | Sync CMS Pages | Real-time CMS page sync | On |
 | Catch Changes from Imports | Every 5 minutes, also send products whose `updated_at` changed. Turn on if products change through imports, ERP or PIM integrations, or direct database writes, which skip Magento's save events | Off |
@@ -86,9 +87,9 @@ It uses the same channel keys and status values as the full product event, so it
 
 ## Keeping your catalog in sync
 
-Product and page saves put the changed IDs on the `emporiqa.sync.live` queue; the queue consumer loads, formats and sends them, so a save or a bulk import is not slowed down by formatting. Deletions, stock-only updates and order events go through `emporiqa.webhook.send`. All of this needs Magento cron with `cron_consumers_runner` enabled (the default). If `cron_consumers_runner/consumers` in `app/etc/env.php` lists consumers explicitly (common on Adobe Commerce Cloud), add `emporiqa.sync.full.consumer`, `emporiqa.sync.live.consumer`, `emporiqa.webhook.consumer` and `emporiqa.stock.sync.consumer`. If the queues stop moving, the Sync Dashboard shows a yellow banner.
+Product and page saves put the changed IDs on the `emporiqa.sync.live` queue; the queue consumer loads, formats and sends them, so a save or a bulk import is not slowed down by formatting. A live save sends the same products a full sync would: a product that is Not Visible Individually is not sent on its own (a configurable product's variations go out under their parent), so setting a product to Not Visible Individually removes it from Emporiqa and making it visible again sends it again. Creating a configurable product sends the parent with its variations once, not once more per new variation. Deletions, stock-only updates and order events go through `emporiqa.webhook.send`. All of this needs Magento cron with `cron_consumers_runner` enabled (the default). If `cron_consumers_runner/consumers` in `app/etc/env.php` lists consumers explicitly (common on Adobe Commerce Cloud), add `emporiqa.sync.full.consumer`, `emporiqa.sync.live.consumer`, `emporiqa.webhook.consumer` and `emporiqa.stock.sync.consumer`. If the queues stop moving, the Sync Dashboard shows a yellow banner.
 
-Nothing is dropped when Emporiqa is briefly unavailable. When Emporiqa asks the store to slow down (HTTP 429, or 503 with `Retry-After`), the consumer waits as long as it is asked and then continues. Server and network errors are retried with growing back-off, up to 6 attempts. Only permanent failures (bad credentials, an unknown store, an event Emporiqa rejects as invalid) are given up on. Those stay in `queue_message_status` as errors, the Sync Dashboard counts them, and the reason is logged in `var/log/system.log`.
+Nothing is dropped when Emporiqa is briefly unavailable. When Emporiqa asks the store to slow down (HTTP 429, or 503 with `Retry-After`), the consumer waits as long as it is asked and then continues. Server and network errors are retried with growing back-off, up to 6 attempts. While a full sync's chunks are retried, the Sync Dashboard shows the error and that nothing is removed from Emporiqa until every chunk is delivered. Only permanent failures (bad credentials, an unknown store, an event Emporiqa rejects as invalid) are given up on. Those stay in `queue_message_status` as errors, the Sync Dashboard counts them, and the reason is logged in `var/log/system.log`.
 
 **Turn on Catch Changes from Imports** (Stores > Configuration > Emporiqa > Chat Assistant > Advanced) if products change through native import, ERP or PIM connectors, or anything else that writes to the database directly.
 
@@ -142,16 +143,18 @@ Beyond the fields shown in the [webhook payload reference](https://emporiqa.com/
 | Field | Type | Description |
 |-------|------|-------------|
 | `max_order_quantities` | `{channel: int\|null}` | Per-channel maximum quantity the assistant will add to the cart. Read from the stock item's native **Maximum Qty Allowed in Shopping Cart** (`max_sale_qty`). `null` means no limit |
-| `available_for_order` | boolean | `true` when the product is enabled **and** visible (visibility is not "Not Visible Individually"). A product hidden from catalog and search is flagged not-orderable, so the chat can describe it but will not add it to the cart |
+| `available_for_order` | boolean | `true` when the product is enabled **and** visible at the default scope (visibility is not "Not Visible Individually"). A product that is Not Visible Individually is not sent at all, and a store view that hides it is left out of its payload; a variation is `true` whenever it is enabled |
 | `condition` | string \| null | `"new"`, `"used"`, or `"refurbished"`, read from an optional `condition` product attribute if the merchant has one. Magento has no core condition concept, so this is `null` when the attribute is absent |
 | `is_virtual` | boolean | `true` for virtual and downloadable product types (digital goods with no shipping) |
+
+A variation (`variation-{id}`, with `parent_sku` set) carries only its own data: names, links, attributes, prices, stock, images and the fields above. It has no `descriptions`, `categories`, `brands`, `variation_attributes` or `is_parent`; Emporiqa takes those from the parent.
 
 ### B2B pricing and public-catalog scope
 
 The chat assistant talks to public shoppers (the guest customer group), so sync exposes **only public catalog data**, formatted the way each store view's product page shows it: store views where the product is disabled are left out (status is website-scoped), and descriptions go through the same rendering as the product page, so `{{widget}}`, `{{block}}` and `{{media}}` directives and Page Builder content arrive rendered. CMS pages are rendered the same way as the storefront renders them, blocks and widgets included.
 
-- **Base prices** (`current_price`, `regular_price`) are the storefront guest prices for the emulated store view. Adobe Commerce B2B customer-specific pricing stays behind login.
-- **Tier prices** are filtered on two dimensions before they leave Magento. First, **customer group**: only tiers configured for all customer groups (Magento's `CUST_GROUP_ALL = 32000`, the public tier) are included, so wholesale, VIP, and any other group-bound tier is dropped. Second, **website scope**: only tiers scoped to the emulated store's website (or marked "All Websites", `website_id = 0`) are included, so tiers belonging to another website in a multi-website install are dropped.
+- **Base prices** (`current_price`, `regular_price`) are what a guest sees on the product page of the emulated store view: the NOT LOGGED IN group's group price and catalog price rules, a special price on its dates, and the store view's tax display. Prices of other customer groups and Adobe Commerce B2B customer-specific pricing stay behind login (Emporiqa can ask for a signed-in shopper's own prices, see [Customer prices action](#customer-prices-action)).
+- **Tier prices** are filtered on two dimensions before they leave Magento. First, **customer group**: only tiers for all customer groups (Magento's `CUST_GROUP_ALL = 32000`) and for NOT LOGGED IN (what a guest pays) are included, so wholesale, VIP, and any other group-bound tier is dropped. Second, **website scope**: only tiers scoped to the emulated store's website (or marked "All Websites", `website_id = 0`) are included, so tiers belonging to another website in a multi-website install are dropped.
 
 **Prices shown only after login.** If the store hides prices from guests (a "hide price" or "call for price" extension, Adobe Commerce category permissions, or prices that only exist in an ERP), Magento still has a guest price for most of those products, and the sync sends it. Remove it with a plugin on `ProductFormatter::format()` in your own module (declared in the global `etc/di.xml`, because the sync runs from cron and the CLI). `format()` returns a list of events that includes a configurable product's `variation-{id}` events:
 
@@ -200,7 +203,15 @@ X-Emporiqa-Form-Key: <value of the form_key cookie>
 
 `update` takes `{"variation_id": "42", "quantity": 3}` and `remove` takes `{"variation_id": "42"}`. Every endpoint answers with `success`, a `cart` object holding `items`, `item_count`, `total` and `currency`, and a `checkoutUrl`. Each item carries `product_id`, `variation_id`, `name`, `quantity`, `unit_price`, `image_url`, and `product_url`.
 
-## Order tracking API
+## Order status rule
+
+`POST /emporiqa/action/orderstatus` (and `/emporiqa/action/verify` for the address check). The base, `/emporiqa/action/` on the default store view's secure URL, is sent to Emporiqa at connect. Requests are signed with per-purpose keys derived from the connection secret (`X-Emporiqa-Action-Signature`, valid for 5 minutes, either secret accepted while you change it) and every answer is signed back (`X-Emporiqa-Response-Signature`). Only orders of the enabled store views are found; a guest gives the order's email, a signed-in customer only the order number. An unknown order and a wrong email get the same `not_found`. Lookups are limited per order number and per email (10 per 10 minutes) and per store (300), and a repeated `request_id` gets the same answer for 10 minutes. The `emporiqa_order_status_data` event (with `order` and `transport`) lets you adjust the data.
+
+## Customer prices action
+
+`POST /emporiqa/action/customerprices`, signed and answered like the Order status rule, for Emporiqa to quote a signed-in shopper their own prices. The request names the customer (from the signed-in customer token Emporiqa verified), up to 20 synced product ids (`product-123`, `variation-456`), and the channel, language, currency and country. Magento computes the prices as that customer in the matching store view: group prices, tier prices and catalog price rules of their customer group, special prices on their dates, and tax for their group's tax class and default address, shown with or without tax as the store view shows them. Products they cannot open there are left out (`found` with an empty `products` when none is left), and an unknown customer gets `not_found`. The answer holds prices only (`current_price`, `regular_price`, `price_incl_tax`, `price_excl_tax`, `tier_prices`, `prices_include_tax` per product and variation, and `variations` for a configurable product), product-level only: cart price rules and coupons are not included. Limited per customer (30 per 10 minutes) and per store (600). Nothing is saved and no cart is touched.
+
+## Order tracking API (older)
 
 `POST /rest/V1/emporiqa/order/tracking`. Emporiqa signs the request body with HMAC-SHA256 using your connection secret and sends it in the `X-Emporiqa-Signature` header. Requests older than 5 minutes are rejected. Email verification is always required: the customer's email must match the order's billing email, and a mismatch returns 404 so the endpoint never leaks whether an order exists.
 
@@ -213,9 +224,9 @@ X-Emporiqa-Form-Key: <value of the form_key cookie>
 
 ## Widget
 
-The widget is embedded automatically on all frontend pages for enabled store views. It loads two plain scripts: `emporiqa-widget-loader.js`, which reads the signed user token from the customer-data section (refreshed on login and logout) and injects the embed script, and `emporiqa-cart.js`, which provides `window.EmporiqaCartHandler`. The page gets no inline JavaScript; the configuration travels in a `data-emporiqa-config` attribute, which keeps the widget compatible with a strict Content Security Policy.
+The widget is embedded automatically on all frontend pages for enabled store views. It loads three plain scripts: `emporiqa-widget-loader.js`, which injects the embed script, `emporiqa-cart.js`, which provides `window.EmporiqaCartHandler`, and `emporiqa-customer-token.js`, which hands a signed-in customer's token to the chat when it opens. The token is never in the page or the widget URL: it comes from the uncached `POST /emporiqa/token`, so a full-page cache or a server log never holds it. The page gets no inline JavaScript; the configuration travels in a `data-emporiqa-config` attribute, which keeps the widget compatible with a strict Content Security Policy.
 
-**Themes:** works on Luma-based themes and on **Hyvä**. On Luma it reads the customer section through RequireJS (`Magento_Customer/js/customer-data`); on Hyvä, which has no RequireJS, it reads the same section from the `private-content-loaded` event, and refreshes the mini cart after an in-chat cart change by dispatching `reload-customer-section-data`. No Hyvä compatibility module is needed.
+**Themes:** works on Luma-based themes and on **Hyvä**. On Luma the token script reads the `emporiqa` customer section (signed in or not) through RequireJS (`Magento_Customer/js/customer-data`); on Hyvä, which has no RequireJS, it reads the same section from the `private-content-loaded` event, and the cart handler refreshes the mini cart after an in-chat cart change by dispatching `reload-customer-section-data`. No Hyvä compatibility module is needed.
 
 Parameters are set for you:
 
@@ -225,11 +236,10 @@ Parameters are set for you:
 | `language` | Current store view language mapping |
 | `currency` | Current store currency |
 | `channel` | Magento website code (always sent) |
-| `user_id` | Signed token for logged-in customers, via the customer-data section |
 
 ## Pricing
 
-The module is free. Emporiqa is pay-as-you-go: $0/month base + $0.25/conversation. New accounts get $25 of signup credit (about 100 conversations on us), no card required at signup. After the credit, the monthly cap defaults to $59 and is customer-adjustable from the billing dashboard. Enterprise option for catalogs over 100,000 products. Full pricing at [emporiqa.com/pricing/](https://emporiqa.com/pricing/).
+The module is free. Emporiqa is pay-as-you-go: $0/month base + $0.25/conversation. New accounts get $25 of signup credit (about 100 conversations on us), no card required at signup. After the credit, the monthly cap defaults to $59 and is customer-adjustable from the billing dashboard. Voice mode (the shopper speaks and hears the answer read aloud) is optional and off by default: a conversation where the shopper speaks costs $0.15 more, charged once, and counts toward that cap. Prices exclude VAT. Enterprise option for catalogs over 100,000 products. Full pricing at [emporiqa.com/pricing/](https://emporiqa.com/pricing/).
 
 Emporiqa also works with WooCommerce, PrestaShop, Drupal Commerce, Sylius, and Shopware 6, and with any store through the webhook API. One account and dashboard runs across all of them.
 

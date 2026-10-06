@@ -10,7 +10,6 @@ parameters:
         - '#Call to an undefined method Magento\\Framework\\Event::(getObject|getProduct|getOrder|getItem)\(\)#'
         - message: '#Call to an undefined method Magento\\Framework\\DataObject::(getId|getName)\(\)#'
           reportUnmatched: false
-        - '#Call to an undefined method Magento\\Catalog\\Api\\Data\\ProductInterface::(getTypeInstance|getData|getPrice)\(\)#'
         - '#Call to an undefined method Magento\\Catalog\\Model\\Product::(getName|getDescription|getShortDescription|getImage|getUrlKey|getSpecialPrice|getSpecialFromDate|getSpecialToDate|getMetaTitle|getMetaDescription)\(\)#'
         - '#Call to an undefined method Magento\\Quote\\Model\\Quote\\Item::(getProductId|getQty)\(\)#'
         - '#Call to an undefined method Magento\\Quote\\Model\\Quote\\Item\\AbstractItem::(getProductId|getQty)\(\)#'
@@ -24,8 +23,6 @@ parameters:
         - '#Parameter \#1 \$name of method Magento\\Framework\\HTTP\\Client\\Curl::setOption\(\) expects string, int given#'
         # Magento addAttributeToFilter accepts mixed condition types
         - '#Parameter \#2 \$condition of method Magento\\Catalog\\Model\\ResourceModel\\Product\\Collection::addAttributeToFilter\(\) expects array\|null, int given#'
-        # Quote::addProduct works with ProductInterface in practice
-        - '#Parameter \#1 \$product of method Magento\\Quote\\Model\\Quote::addProduct\(\) expects Magento\\Catalog\\Model\\Product, Magento\\Catalog\\Api\\Data\\ProductInterface given#'
         # Magento HTTP request methods available on concrete implementation
         - '#Call to an undefined method Magento\\Framework\\App\\RequestInterface::(getContent|getHeader)\(\)#'
         # Magento Order/Page interface magic methods

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Emporiqa\ChatAssistant\Model;
 
 use Emporiqa\ChatAssistant\Model\Sync\DeliveryResult;
+use Magento\Framework\HTTP\Client\Curl;
 use Magento\Framework\HTTP\Client\CurlFactory;
 use Psr\Log\LoggerInterface;
 
@@ -69,12 +70,9 @@ class WebhookClient
             ]);
             return new DeliveryResult(DeliveryResult::INVALID, 0, null, $this->lastError);
         }
-        $signature = hash_hmac('sha256', $payload, $secret);
-
         $curl = $this->curlFactory->create();
         $curl->setTimeout(self::TIMEOUT);
-        $curl->addHeader('Content-Type', 'application/json');
-        $curl->addHeader('X-Webhook-Signature', $signature);
+        $this->addHeaders($curl, $payload, $secret);
 
         try {
             $curl->post($url, $payload);
@@ -122,6 +120,41 @@ class WebhookClient
             $this->lastError,
             $statusCode === 400 ? $this->parseInvalidEvents($body) : [],
         );
+    }
+
+    /**
+     * Both signature schemes while platforms that only know the old header
+     * may still receive this, plus the version header. Built per call, so
+     * every send and every retry gets a fresh t.
+     */
+    private function addHeaders(Curl $curl, string $payload, string $secret): void
+    {
+        $curl->addHeader('Content-Type', 'application/json');
+        $curl->addHeader('X-Webhook-Signature', hash_hmac('sha256', $payload, $secret));
+        $curl->addHeader('X-Emporiqa-Webhook-Signature', Signature::buildHeader(
+            Signature::deriveKey($secret, Signature::LABEL_INBOUND, $this->config->getStoreId()),
+            $payload
+        ));
+        $curl->addHeader('X-Emporiqa-Plugin-Version', ModuleVersion::HEADER_VALUE);
+    }
+
+    /**
+     * Seconds this server's clock is ahead of Emporiqa's (negative: behind),
+     * from the response Date header; null without one.
+     *
+     * @param mixed $headers Response headers as returned by the Curl client
+     */
+    private function clockSkew(mixed $headers): ?int
+    {
+        foreach (is_array($headers) ? $headers : [] as $name => $value) {
+            if (strtolower((string) $name) !== 'date') {
+                continue;
+            }
+            $timestamp = strtotime(is_array($value) ? (string) reset($value) : (string) $value);
+            return $timestamp !== false ? time() - $timestamp : null;
+        }
+
+        return null;
     }
 
     private function classifyFailure(int $statusCode, ?int $retryAfter): string
@@ -304,12 +337,9 @@ class WebhookClient
                 'url' => $dryRunUrl,
             ];
         }
-        $signature = hash_hmac('sha256', $payload, $secret);
-
         $curl = $this->curlFactory->create();
         $curl->setTimeout(self::TIMEOUT);
-        $curl->addHeader('Content-Type', 'application/json');
-        $curl->addHeader('X-Webhook-Signature', $signature);
+        $this->addHeaders($curl, $payload, $secret);
 
         try {
             $curl->post($dryRunUrl, $payload);
@@ -323,6 +353,7 @@ class WebhookClient
                 'status_code' => $statusCode,
                 'dry_run' => $decoded,
                 'url' => $dryRunUrl,
+                'clock_skew' => $this->clockSkew($curl->getHeaders()),
             ];
 
             // On non-2xx, build the same friendly error string the regular
@@ -343,6 +374,22 @@ class WebhookClient
         }
     }
 
+    /**
+     * Warned from 2 minutes, well inside the 5 minutes Emporiqa allows, so
+     * the merchant hears of a drifting clock before syncs start failing.
+     */
+    public static function clockWarning(?int $skew): ?string
+    {
+        if ($skew === null || abs($skew) <= 120) {
+            return null;
+        }
+
+        return (string) __(
+            'Your server clock is off by %1 minutes; Emporiqa refuses signatures more than 5 minutes off. Ask your host to enable NTP.',
+            max(1, (int) round(abs($skew) / 60))
+        );
+    }
+
     public function testConnection(): array
     {
         $url = $this->config->getWebhookEndpoint();
@@ -358,12 +405,9 @@ class WebhookClient
             ],
         ], JSON_THROW_ON_ERROR);
 
-        $signature = hash_hmac('sha256', $payload, $this->config->getWebhookSecret());
-
         $curl = $this->curlFactory->create();
         $curl->setTimeout(self::TIMEOUT);
-        $curl->addHeader('Content-Type', 'application/json');
-        $curl->addHeader('X-Webhook-Signature', $signature);
+        $this->addHeaders($curl, $payload, $this->config->getWebhookSecret());
 
         try {
             $curl->post($url, $payload);

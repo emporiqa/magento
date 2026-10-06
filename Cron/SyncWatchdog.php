@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Emporiqa\ChatAssistant\Cron;
 
+use Emporiqa\ChatAssistant\Model\Actions\RequestGuard;
 use Emporiqa\ChatAssistant\Model\Sync\RunWatchdog;
 use Emporiqa\ChatAssistant\Model\Sync\SyncMessage;
 use Psr\Log\LoggerInterface;
@@ -12,6 +13,7 @@ class SyncWatchdog
 {
     public function __construct(
         private RunWatchdog $watchdog,
+        private RequestGuard $requestGuard,
         private LoggerInterface $logger,
     ) {}
 
@@ -26,6 +28,12 @@ class SyncWatchdog
                     'error' => $e->getMessage(),
                 ]);
             }
+        }
+
+        try {
+            $this->requestGuard->purgeExpired();
+        } catch (\Throwable $e) {
+            $this->logger->error('Emporiqa: purging expired action rows failed', ['error' => $e->getMessage()]);
         }
     }
 }

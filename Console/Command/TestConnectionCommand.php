@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Emporiqa\ChatAssistant\Console\Command;
 
 use Emporiqa\ChatAssistant\Model\Config;
+use Emporiqa\ChatAssistant\Model\ConnectService;
 use Emporiqa\ChatAssistant\Model\ProductFormatter;
 use Emporiqa\ChatAssistant\Model\WebhookClient;
 use Magento\Catalog\Model\Product\Attribute\Source\Status;
@@ -18,12 +19,19 @@ use Symfony\Component\Console\Output\OutputInterface;
 
 class TestConnectionCommand extends Command
 {
+    /**
+     * $connectService is optional because bin/magento builds every command at
+     * start: after an upgrade from 1.3.x the interceptor generated for the
+     * old five-argument constructor is still there, and a required sixth
+     * argument made the first `setup:upgrade` fail before it could clean it.
+     */
     public function __construct(
         private Config $config,
         private WebhookClient $webhookClient,
         private ProductFormatter $productFormatter,
         private ProductCollectionFactory $productCollectionFactory,
         private State $state,
+        private ?ConnectService $connectService = null,
     ) {
         parent::__construct();
     }
@@ -85,6 +93,13 @@ class TestConnectionCommand extends Command
         }
 
         $dryRun = $result['dry_run'] ?? [];
+        if (is_array($dryRun) && $this->connectService !== null) {
+            $this->connectService->storeRulesStatus($dryRun);
+        }
+        $clockWarning = WebhookClient::clockWarning($result['clock_skew'] ?? null);
+        if ($clockWarning !== null) {
+            $output->writeln('<comment>' . $clockWarning . '</comment>');
+        }
         $output->writeln('');
         $output->writeln(sprintf('<info>Dry run successful!</info> Status: %s', $dryRun['status'] ?? 'ok'));
         $output->writeln(sprintf('Signature: %s', $dryRun['signature'] ?? 'n/a'));

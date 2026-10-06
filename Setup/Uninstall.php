@@ -46,6 +46,9 @@ class Uninstall implements UninstallInterface
             ['path LIKE ?' => 'emporiqa/%']
         );
 
+        // Module flags: rules status, delta-sync checkpoint, special price day
+        $connection->delete($setup->getTable('flag'), ['flag_code LIKE ?' => 'emporiqa\\_%']);
+
         $setup->endSetup();
     }
 }

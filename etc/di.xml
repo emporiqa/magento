@@ -21,6 +21,57 @@
             <argument name="salableQty" xsi:type="object">Emporiqa\ChatAssistant\Model\Inventory\SalableQtyProxy</argument>
             <argument name="outputHelper" xsi:type="object">Magento\Catalog\Helper\Output</argument>
             <argument name="appState" xsi:type="object">Magento\Framework\App\State</argument>
+            <argument name="storefrontUrl" xsi:type="object">Emporiqa\ChatAssistant\Model\StorefrontUrl</argument>
+        </arguments>
+    </type>
+
+    <!-- Lets a variation's live change skip its family when the parent's own
+         message is still waiting in the queue (see EventBuilder). -->
+    <type name="Emporiqa\ChatAssistant\Model\Sync\EventBuilder">
+        <arguments>
+            <argument name="runTracker" xsi:type="object">Emporiqa\ChatAssistant\Model\Sync\RunTracker</argument>
+        </arguments>
+    </type>
+
+    <!-- Product links built with the frontend URL class itself. The UrlInterface
+         preference follows the area the process started in, so an admin save
+         would otherwise build backend URLs (admin path + secret key). -->
+    <virtualType name="EmporiqaFrontendUrlFactory" type="Magento\Framework\UrlFactory">
+        <arguments>
+            <argument name="instanceName" xsi:type="string">Magento\Framework\Url</argument>
+        </arguments>
+    </virtualType>
+    <virtualType name="EmporiqaStorefrontProductUrl" type="Magento\Catalog\Model\Product\Url">
+        <arguments>
+            <argument name="urlFactory" xsi:type="object">EmporiqaFrontendUrlFactory</argument>
+        </arguments>
+    </virtualType>
+    <type name="Emporiqa\ChatAssistant\Model\StorefrontUrl">
+        <arguments>
+            <argument name="productUrl" xsi:type="object">EmporiqaStorefrontProductUrl</argument>
+        </arguments>
+    </type>
+
+    <!-- customer_prices only: an order lookup never builds the price engine or
+         starts a customer session. -->
+    <type name="Emporiqa\ChatAssistant\Model\Actions\ActionEndpoint">
+        <arguments>
+            <argument name="customerPrices" xsi:type="object">Emporiqa\ChatAssistant\Model\Actions\CustomerPrices\Proxy</argument>
+        </arguments>
+    </type>
+    <type name="Emporiqa\ChatAssistant\Model\Actions\CustomerPrices">
+        <arguments>
+            <argument name="customerSession" xsi:type="object">Magento\Customer\Model\Session\Proxy</argument>
+        </arguments>
+    </type>
+
+    <!-- Emporiqa's server calls and the token request are not shopper visits:
+         without this, every signed action call saved a customer_visitor row. -->
+    <type name="Magento\Customer\Model\Visitor">
+        <arguments>
+            <argument name="ignores" xsi:type="array">
+                <item name="emporiqa" xsi:type="boolean">true</item>
+            </argument>
         </arguments>
     </type>
 
@@ -64,6 +115,7 @@
             <argument name="productFormatter" xsi:type="object">Emporiqa\ChatAssistant\Model\ProductFormatter\Proxy</argument>
             <argument name="productCollectionFactory" xsi:type="object">Magento\Catalog\Model\ResourceModel\Product\CollectionFactory\Proxy</argument>
             <argument name="state" xsi:type="object">Magento\Framework\App\State\Proxy</argument>
+            <argument name="connectService" xsi:type="object">Emporiqa\ChatAssistant\Model\ConnectService\Proxy</argument>
         </arguments>
     </type>
 

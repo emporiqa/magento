@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Emporiqa\ChatAssistant\Controller\Adminhtml\Connect;
 
 use Emporiqa\ChatAssistant\Model\ConnectService;
+use Emporiqa\ChatAssistant\Model\ModuleVersion;
 use Magento\Backend\App\Action;
 use Magento\Backend\App\Action\Context;
 use Magento\Framework\App\Action\HttpGetActionInterface;
@@ -40,6 +41,16 @@ class Initiate extends Action implements HttpGetActionInterface
 
     public function execute(): ResultInterface
     {
+        // Emporiqa only calls https:// addresses, so the order lookup could never work.
+        if ($this->connectService->actionsBaseUrl() === '') {
+            $message = (string) __(
+                'Magento builds this store\'s links with http://, and Emporiqa only calls https:// addresses. Set the Secure Base URL and Use Secure URLs on Storefront under Stores > Configuration > General > Web, then click Connect again.'
+            );
+            $this->connectService->setLastError('actions_url_not_https: ' . $message);
+            $this->messageManager->addErrorMessage($message);
+            return $this->redirectToSettings();
+        }
+
         $params = $this->connectService->mintHandshake();
         if ($params === null) {
             $this->connectService->setLastError('persist_failed');
@@ -54,7 +65,7 @@ class Initiate extends Action implements HttpGetActionInterface
 
         $query = http_build_query([
             'platform' => 'magento',
-            'plugin_version' => $this->moduleVersion(),
+            'plugin_version' => ModuleVersion::VERSION,
             'shop_origin' => $shopOrigin,
             'return_path' => $callbackPath,
             'code_challenge' => $params['challenge'],
@@ -107,17 +118,5 @@ class Initiate extends Action implements HttpGetActionInterface
         } catch (\Throwable $e) {
             return '';
         }
-    }
-
-    private function moduleVersion(): string
-    {
-        $composer = dirname(__DIR__, 3) . '/composer.json';
-        if (is_file($composer)) {
-            $data = json_decode((string) file_get_contents($composer), true);
-            if (is_array($data) && !empty($data['version'])) {
-                return (string) $data['version'];
-            }
-        }
-        return 'dev';
     }
 }

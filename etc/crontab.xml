@@ -8,5 +8,9 @@
         <job name="emporiqa_delta_sync" instance="Emporiqa\ChatAssistant\Cron\DeltaSync" method="execute">
             <schedule>*/5 * * * *</schedule>
         </job>
+        <!-- Hourly, but queues once per store day (Model/Sync/SpecialPriceDates). -->
+        <job name="emporiqa_special_price_dates" instance="Emporiqa\ChatAssistant\Cron\SpecialPriceDates" method="execute">
+            <schedule>15 * * * *</schedule>
+        </job>
     </group>
 </config>

@@ -17,6 +17,7 @@ use Magento\ConfigurableProduct\Model\Product\Type\Configurable;
 use Emporiqa\ChatAssistant\Model\Inventory\SalableQtyProxy;
 use Magento\Customer\Model\Group as CustomerGroup;
 use Magento\Framework\App\Area;
+use Magento\Framework\App\ObjectManager;
 use Magento\Framework\App\State;
 use Magento\Framework\Exception\LocalizedException;
 use Magento\Store\Model\App\Emulation;
@@ -28,6 +29,13 @@ class ProductFormatter
     private const AVAILABILITY_AVAILABLE = 'available';
     private const AVAILABILITY_OUT_OF_STOCK = 'out_of_stock';
     private const AVAILABILITY_BACKORDER = 'backorder';
+
+    // Magento\Tax\Model\Config paths and display types, spelled out so the
+    // module does not depend on Magento_Tax's class.
+    private const XML_PATH_PRICE_INCLUDES_TAX = 'tax/calculation/price_includes_tax';
+    private const XML_PATH_PRICE_DISPLAY_TYPE = 'tax/display/type';
+    private const DISPLAY_TYPE_INCLUDING_TAX = 2;
+    private const DISPLAY_TYPE_BOTH = 3;
 
     private ?object $salableQtyService = null;
 
@@ -60,6 +68,7 @@ class ProductFormatter
         // Page Builder). Wired in di.xml; without them the raw HTML is sent.
         private ?OutputHelper $outputHelper = null,
         private ?State $appState = null,
+        private ?StorefrontUrl $storefrontUrl = null,
     ) {
         $this->salableQtyService = $salableQty;
     }
@@ -465,15 +474,18 @@ class ProductFormatter
                         false,
                         $storeId
                     );
-                    if (!$this->isEnabled($storeProduct)) {
-                        // Status is website-scoped: disabled in this store
-                        // view, so its visitors don't see the product.
+                    if (!$this->isShown($storeProduct)) {
+                        // Status is website-scoped and visibility is per store
+                        // view: its visitors don't see the product here.
                         continue;
                     }
 
                     $names[$language] = $storeProduct->getName();
                     $descriptions[$language] = $this->renderDescription($storeProduct);
-                    $links[$language] = $storeProduct->getProductUrl();
+                    $link = $this->getStorefrontUrl()->productUrl($storeProduct);
+                    if ($link !== null) {
+                        $links[$language] = $link;
+                    }
                     $attrs = $this->getProductAttributes($storeProduct);
                     $attributes[$language] = $attrs ?: (object) [];
                     $categories[$language] = $this->getCategories($storeProduct);
@@ -509,7 +521,7 @@ class ProductFormatter
 
             $allNames[$channel] = $names;
             $allDescriptions[$channel] = $descriptions;
-            $allLinks[$channel] = $links;
+            $allLinks[$channel] = $links ?: (object) [];
             $allAttributes[$channel] = $attributes;
             $allPrices[$channel] = $prices;
             $allCategories[$channel] = $categories;
@@ -606,15 +618,18 @@ class ProductFormatter
                         false,
                         $storeId
                     );
-                    if (!$this->isEnabled($storeProduct)) {
-                        // Status is website-scoped: disabled in this store
-                        // view, so its visitors don't see the product.
+                    if (!$this->isShown($storeProduct)) {
+                        // Status is website-scoped and visibility is per store
+                        // view: its visitors don't see the product here.
                         continue;
                     }
 
                     $names[$language] = $storeProduct->getName();
                     $descriptions[$language] = $this->renderDescription($storeProduct);
-                    $links[$language] = $storeProduct->getProductUrl();
+                    $link = $this->getStorefrontUrl()->productUrl($storeProduct);
+                    if ($link !== null) {
+                        $links[$language] = $link;
+                    }
                     $attrs = $this->getProductAttributes($storeProduct);
                     $attributes[$language] = $attrs ?: (object) [];
                     $categories[$language] = $this->getCategories($storeProduct);
@@ -654,7 +669,7 @@ class ProductFormatter
 
             $allNames[$channel] = $names;
             $allDescriptions[$channel] = $descriptions;
-            $allLinks[$channel] = $links;
+            $allLinks[$channel] = $links ?: (object) [];
             $allAttributes[$channel] = $attributes;
             $allPrices[$channel] = $prices;
             $allCategories[$channel] = $categories;
@@ -763,12 +778,9 @@ class ProductFormatter
         string $eventType = 'product.updated',
     ): ?array {
         $allNames = [];
-        $allDescriptions = [];
         $allLinks = [];
         $allAttributes = [];
         $allPrices = [];
-        $allCategories = [];
-        $allBrands = [];
         $allImages = [];
         $allAvailability = [];
         $allStock = [];
@@ -778,13 +790,10 @@ class ProductFormatter
         foreach ($channelGroups as $channel => $storeViewIds) {
             $channel = (string) $channel;
             $names = [];
-            $descriptions = [];
             $links = [];
             $attributes = [];
             $prices = [];
             $seenCurrencies = [];
-            $categories = [];
-            $brand = null;
             $images = null;
             $stockInfo = null;
             $minOrderQty = null;
@@ -816,7 +825,8 @@ class ProductFormatter
                         $storeId
                     );
                     $storeChild->setStoreId($storeId);
-                    if (!$this->isEnabled($storeParent) || !$this->isEnabled($storeChild)) {
+                    // A variation is Not Visible Individually by design; only its parent must be shown.
+                    if (!$this->isShown($storeParent) || !$this->isEnabled($storeChild)) {
                         continue;
                     }
 
@@ -841,20 +851,20 @@ class ProductFormatter
                     }
 
                     $names[$language] = $variantName;
-                    $descriptions[$language] = $this->renderDescription($storeParent);
-                    $links[$language] = $storeParent->getProductUrl();
+                    $link = $this->getStorefrontUrl()->productUrl($storeParent);
+                    if ($link !== null) {
+                        $links[$language] = $link;
+                    }
                     $merged = array_merge(
                         $this->getProductAttributes($storeParent),
                         $variantAttributes
                     );
                     $attributes[$language] = $merged ?: (object) [];
-                    $categories[$language] = $this->getCategories($storeParent);
 
                     $newPrices = $this->buildPriceEntries($storeChild, $storeId, $seenCurrencies);
                     array_push($prices, ...$newPrices);
 
                     if ($isFirstStoreView) {
-                        $brand = $this->getBrand($storeParent);
                         $childImages = $this->getProductImages($storeChild);
                         $images = !empty($childImages) ? $childImages : $this->getProductImages($storeParent);
                         $stockInfo = $this->getStockInfo($storeChild);
@@ -880,14 +890,9 @@ class ProductFormatter
             }
 
             $allNames[$channel] = $names;
-            $allDescriptions[$channel] = $descriptions;
-            $allLinks[$channel] = $links;
+            $allLinks[$channel] = $links ?: (object) [];
             $allAttributes[$channel] = $attributes;
             $allPrices[$channel] = $prices;
-            $allCategories[$channel] = $categories;
-            if ($brand !== null) {
-                $allBrands[$channel] = $brand;
-            }
             $allImages[$channel] = $images ?? [];
             $allAvailability[$channel] = $stockInfo ? $stockInfo['status'] : self::AVAILABILITY_OUT_OF_STOCK;
             $allStock[$channel] = $stockInfo ? $stockInfo['quantity'] : null;
@@ -899,15 +904,15 @@ class ProductFormatter
             return null;
         }
 
+        // Descriptions, categories, brands, variation_attributes and is_parent
+        // are not sent: Emporiqa takes them from the parent or resets them.
         $data = [
             'identification_number' => 'variation-' . $child->getId(),
             'sku' => $child->getSku(),
             'channels' => array_map('strval', array_keys($allNames)),
             'names' => $allNames,
-            'descriptions' => $allDescriptions,
             'links' => $allLinks,
             'attributes' => $allAttributes,
-            'categories' => $allCategories,
             'prices' => $allPrices,
             'availability_statuses' => $allAvailability,
             'stock_quantities' => $allStock,
@@ -923,20 +928,15 @@ class ProductFormatter
             'condition' => $this->getCondition($child),
             'is_virtual' => $this->isVirtual($child),
             'images' => $allImages,
-            'is_parent' => false,
             'parent_sku' => $parent->getSku(),
-            'variation_attributes' => (object) [],
         ];
-
-        if (!empty($allBrands)) {
-            $data['brands'] = $allBrands;
-        }
 
         return ['type' => $eventType, 'data' => $data];
     }
 
     /**
-     * Build price entries for all available currencies of a store view.
+     * Build price entries for all available currencies of a store view, as a
+     * guest sees them.
      *
      * @param array<string, bool> $seenCurrencies Tracks already-collected currencies to avoid duplicates
      * @return array<int, array<string, mixed>>
@@ -944,7 +944,6 @@ class ProductFormatter
     private function buildPriceEntries(Product $product, int $storeId, array &$seenCurrencies): array
     {
         $store = $this->storeManager->getStore($storeId);
-        $baseCurrencyCode = $store->getBaseCurrencyCode();
 
         try {
             $availableCurrencies = $store->getAvailableCurrencyCodes(true);
@@ -958,7 +957,7 @@ class ProductFormatter
             if (isset($seenCurrencies[$currency])) {
                 continue;
             }
-            $entry = $this->buildPriceEntry($product, $storeId, $currency, $baseCurrencyCode, $store);
+            $entry = $this->buildPriceEntry($product, $store, $currency, new PriceAudience());
             if ($entry !== null) {
                 $entries[] = $entry;
                 $seenCurrencies[$currency] = true;
@@ -969,69 +968,124 @@ class ProductFormatter
     }
 
     /**
-     * Build a price entry for a product in a given currency.
+     * One price entry as a given customer sees it in a store view: their
+     * group's tiers, group prices and catalog rules, taxed for their tax
+     * class and address. Call inside a frontend emulation of the store view.
+     * The group is set on the product for the computation and removed after.
+     */
+    public function buildCustomerPriceEntry(Product $product, int $storeId, string $currency, PriceAudience $audience): ?array
+    {
+        try {
+            return $this->buildPriceEntry($product, $this->storeManager->getStore($storeId), $currency, $audience);
+        } finally {
+            $product->unsetData('customer_group_id');
+        }
+    }
+
+    /**
+     * Whether the store view shows catalog prices with tax ("Including" or
+     * "Both", which shows the price with tax first).
      *
-     * Handles currency conversion from the store's base currency using
-     * Magento's configured exchange rates.
+     * @param object $store Concrete Store model
+     */
+    public function displaysPricesInclTax(object $store): bool
+    {
+        return in_array(
+            (int) $store->getConfig(self::XML_PATH_PRICE_DISPLAY_TYPE),
+            [self::DISPLAY_TYPE_INCLUDING_TAX, self::DISPLAY_TYPE_BOTH],
+            true
+        );
+    }
+
+    /**
+     * Build a price entry for a product in a given currency: what the
+     * storefront shows the audience for one unit, and the tiers the cart
+     * charges.
      *
      * @param object $store Concrete Store model for currency conversion
      */
-    private function buildPriceEntry(Product $product, int $storeId, string $currency, string $baseCurrencyCode, object $store): ?array
+    private function buildPriceEntry(Product $product, object $store, string $currency, PriceAudience $audience): ?array
     {
-        $currentPrice = (float) $product->getFinalPrice();
+        $storeId = (int) $store->getId();
+        $baseCurrencyCode = (string) $store->getBaseCurrencyCode();
+        // Catalog rules in the admin and cron areas apply only when the
+        // product names its group, and quantity 1 is what applies a group
+        // price (a tier at quantity 1); getFinalPrice() without a quantity
+        // skips it, though the product page and the cart charge it.
+        $product->setData('customer_group_id', $audience->groupId);
+        $currentPrice = (float) $product->getFinalPrice(1);
         $regularPrice = (float) $product->getPrice();
+        $fromPricingFramework = false;
 
-        // Configurable parents return getFinalPrice() in the store's *display*
-        // currency: Magento's Configurable\Price runs the value through
-        // PriceCurrency->convert(). Simple/grouped/virtual return base
-        // currency. When display != base (e.g. store de = USD-base + EUR-
-        // display), the raw getFinalPrice() is already EUR; if we then
-        // multiply by the per-currency rate below we double-convert. Pull the
-        // value back to base currency here so the rate logic stays uniform
-        // across product types.
-        if ($product->getTypeId() === Configurable::TYPE_CODE
-            && $currentPrice > 0
-            && $store->getCurrentCurrencyCode() !== $baseCurrencyCode
-        ) {
+        // Configurable parents and dynamic bundles have no price of their own.
+        // A configurable's comes from the pricing framework: its base amounts
+        // carry no tax adjustment (the values do, for a store showing prices
+        // with tax) and are in the store's display currency. A dynamic
+        // bundle's framework amount came converted in a storefront request
+        // and unconverted from the CLI (Magento 2.4.7), so it comes from the
+        // bundle price model instead, which works in base currency, on the
+        // catalog's own tax basis.
+        if ($product->getTypeId() === Configurable::TYPE_CODE) {
+            try {
+                $priceInfo = $product->getPriceInfo();
+                $frameworkPrice = (float) $priceInfo->getPrice('final_price')->getAmount()->getBaseAmount();
+                if ($frameworkPrice > 0) {
+                    $currentPrice = $frameworkPrice;
+                    $regularPrice = (float) $priceInfo->getPrice('regular_price')->getAmount()->getBaseAmount();
+                    $fromPricingFramework = true;
+                }
+            } catch (\Throwable $e) {
+                // Keep getFinalPrice().
+            }
+        } elseif ($product->getTypeId() === 'bundle' && $currentPrice <= 0) {
+            try {
+                /** @var \Magento\Bundle\Model\Product\Price $bundlePrice */
+                $bundlePrice = $product->getPriceModel();
+                $currentPrice = (float) $bundlePrice->getTotalPrices(
+                    $product,
+                    'min',
+                    (bool) $store->getConfig(self::XML_PATH_PRICE_INCLUDES_TAX),
+                    true
+                );
+                // The product page shows a dynamic bundle as From/To, never as reduced.
+                $regularPrice = $currentPrice;
+            } catch (\Throwable $e) {
+                // Fall through to the zero-price check below.
+            }
+        }
+
+        // Pull display-currency values back to base currency so the rate
+        // logic below stays uniform across product types.
+        if ($fromPricingFramework && $store->getCurrentCurrencyCode() !== $baseCurrencyCode) {
             try {
                 $displayRate = (float) $store->getBaseCurrency()->getRate($store->getCurrentCurrencyCode());
                 if ($displayRate > 0) {
-                    $currentPrice = $currentPrice / $displayRate;
+                    $currentPrice /= $displayRate;
+                    $regularPrice /= $displayRate;
                 }
             } catch (\Throwable $e) {
                 // Best-effort: fall back to raw value.
             }
         }
 
-        // Grouped products don't have their own price — use minimum child price
+        // Grouped products don't have their own price or tax class: the
+        // cheapest child's price, taxed as that child.
+        $taxProduct = $product;
         if ($product->getTypeId() === 'grouped' && $currentPrice <= 0 && $regularPrice <= 0) {
             /** @var \Magento\GroupedProduct\Model\Product\Type\Grouped $groupedType */
             $groupedType = $product->getTypeInstance();
             $children = $groupedType->getAssociatedProducts($product);
             foreach ($children as $child) {
-                $childPrice = (float) $child->getFinalPrice();
+                $child->setData('customer_group_id', $audience->groupId);
+                $childPrice = (float) $child->getFinalPrice(1);
                 if ($childPrice > 0 && ($currentPrice <= 0 || $childPrice < $currentPrice)) {
                     $currentPrice = $childPrice;
+                    $taxProduct = $child;
                 }
                 $childRegular = (float) $child->getPrice();
                 if ($childRegular > 0 && ($regularPrice <= 0 || $childRegular < $regularPrice)) {
                     $regularPrice = $childRegular;
                 }
-            }
-        }
-
-        // Bundle products with dynamic pricing — use minimal configuration price
-        if ($product->getTypeId() === 'bundle' && $currentPrice <= 0) {
-            try {
-                $priceModel = $product->getPriceInfo()->getPrice('final_price');
-                /** @var \Magento\Framework\Pricing\Amount\AmountInterface $minimalPrice */
-                $minimalPrice = $priceModel->getMinimalPrice(); /** @phpstan-ignore-line */
-                $currentPrice = (float) $minimalPrice->getValue();
-                if ($regularPrice <= 0) {
-                    $regularPrice = $currentPrice;
-                }
-            } catch (\Throwable $e) {
-                // Fall through to standard check below
             }
         }
 
@@ -1056,8 +1110,34 @@ class ProductFormatter
             }
         }
 
-        $convertedCurrent = round($currentPrice * $rate, 2);
-        $convertedRegular = round($regularPrice * $rate, 2);
+        // current_price, regular_price and the tiers are what the storefront
+        // shows: with tax when tax/display/type is "Including" or "Both",
+        // without when "Excluding". Like the storefront, an amount is
+        // converted to the currency first and taxed after, for the audience's
+        // tax class and address (none: the store's default destination).
+        $displayInclTax = $this->displaysPricesInclTax($store);
+        $tax = function (float $price, bool $inclTax) use ($taxProduct, $storeId, $audience): float {
+            if ($price <= 0) {
+                return $price;
+            }
+            try {
+                return (float) $this->taxHelper->getTaxPrice(
+                    $taxProduct,
+                    $price,
+                    $inclTax,
+                    $audience->shippingAddress,
+                    $audience->billingAddress,
+                    $audience->customerTaxClassId,
+                    $storeId
+                );
+            } catch (\Throwable $e) {
+                return $price;
+            }
+        };
+        $toDisplay = fn (float $price): float => round($tax(round($price * $rate, 2), $displayInclTax), 2);
+
+        $convertedCurrent = $toDisplay($currentPrice);
+        $convertedRegular = $toDisplay($regularPrice);
 
         $entry = [
             'currency' => $currency,
@@ -1068,29 +1148,21 @@ class ProductFormatter
             $entry['regular_price'] = $convertedRegular;
         }
 
-        // Tax prices — calculated on base prices, then converted
-        try {
-            $priceInclTax = (float) $this->taxHelper->getTaxPrice($product, $currentPrice, true, null, null, null, $storeId);
-            $priceExclTax = (float) $this->taxHelper->getTaxPrice($product, $currentPrice, false, null, null, null, $storeId);
-
-            $convertedInclTax = round($priceInclTax * $rate, 2);
-            $convertedExclTax = round($priceExclTax * $rate, 2);
-
-            if (abs($convertedInclTax - $convertedExclTax) > 0.001) {
-                $entry['price_incl_tax'] = $convertedInclTax;
-                $entry['price_excl_tax'] = $convertedExclTax;
-            }
-        } catch (\Throwable $e) {
-            // Tax calculation unavailable, skip tax fields
+        $priceInclTax = round($tax(round($currentPrice * $rate, 2), true), 2);
+        $priceExclTax = round($tax(round($currentPrice * $rate, 2), false), 2);
+        if (abs($priceInclTax - $priceExclTax) > 0.001) {
+            $entry['price_incl_tax'] = $priceInclTax;
+            $entry['price_excl_tax'] = $priceExclTax;
         }
 
         // Tier prices — also converted.
         // Two filters apply: (1) customer group, (2) website scope.
         //
-        // (1) Customer group: only tiers configured for ALL customer groups (the
-        //     public/guest tier) are exposed. Tiers bound to a specific customer
-        //     group are Adobe Commerce B2B pricing and must NOT leak to the chat
-        //     assistant (which talks to public shoppers).
+        // (1) Customer group: only tiers for ALL customer groups and for the
+        //     audience's own group (NOT LOGGED IN in the public sync). Tiers
+        //     bound to any other group (Wholesale, Retailer, Adobe Commerce B2B
+        //     groups) must NOT leak to the chat assistant, which talks to
+        //     public shoppers.
         //
         // (2) Website scope: tier prices on Magento can be scoped per website
         //     (when `catalog/price/scope = Website`). $product->getTierPrices()
@@ -1100,19 +1172,39 @@ class ProductFormatter
         $tierPrices = $product->getTierPrices();
         if (!empty($tierPrices)) {
             $currentWebsiteId = (int) $store->getWebsiteId();
-            $tiers = [];
+            $byQty = [];
             foreach ($tierPrices as $tier) {
-                if ((int) $tier->getCustomerGroupId() !== CustomerGroup::CUST_GROUP_ALL) {
+                $groupId = (int) $tier->getCustomerGroupId();
+                if ($groupId !== CustomerGroup::CUST_GROUP_ALL && $groupId !== $audience->groupId) {
                     continue;
                 }
                 $tierWebsiteId = $this->getTierWebsiteId($tier);
                 if ($tierWebsiteId !== 0 && $tierWebsiteId !== $currentWebsiteId) {
                     continue;
                 }
-                $qty = (int) $tier->getQty();
+                // Magento allows a fractional break (2.5); whole units first
+                // reach it at the next integer.
+                $qty = (int) ceil((float) $tier->getQty() - 0.0001);
                 $price = (float) $tier->getValue();
                 if ($qty > 0 && $price > 0) {
-                    $tiers[] = ['min_quantity' => $qty, 'price' => round($price * $rate, 2)];
+                    $price = $toDisplay($price);
+                    // An all-groups and a group tier at one quantity: Magento
+                    // charges the lower.
+                    $byQty[$qty] = isset($byQty[$qty]) ? min($byQty[$qty], $price) : $price;
+                }
+            }
+            // The cart charges min(final price, every tier reached), so a tier
+            // at or above the final price (a special price or catalog rule
+            // undercutting it, or a group price at quantity 1), or above a
+            // smaller-quantity tier, never applies. Sending it would quote a
+            // bulk price higher than the single-unit one.
+            ksort($byQty);
+            $tiers = [];
+            $best = $convertedCurrent;
+            foreach ($byQty as $qty => $price) {
+                if ($price < $best) {
+                    $tiers[] = ['min_quantity' => $qty, 'price' => $price];
+                    $best = $price;
                 }
             }
             if (!empty($tiers)) {
@@ -1308,6 +1400,20 @@ class ProductFormatter
     private function isEnabled(Product $product): bool
     {
         return (int) $product->getStatus() === Status::STATUS_ENABLED;
+    }
+
+    /**
+     * Enabled and visible in the catalog or search, as the full sync lists
+     * products. A "Not Visible Individually" product is only a variation or a
+     * component of another product, so it is not sent on its own.
+     *
+     * @param Product $product
+     * @return bool
+     */
+    private function isShown(Product $product): bool
+    {
+        return $this->isEnabled($product)
+            && (int) $product->getVisibility() !== Visibility::VISIBILITY_NOT_VISIBLE;
     }
 
     /**
@@ -1540,6 +1646,11 @@ class ProductFormatter
         return $attributes;
     }
 
+    private function getStorefrontUrl(): StorefrontUrl
+    {
+        return $this->storefrontUrl ??= ObjectManager::getInstance()->get(StorefrontUrl::class);
+    }
+
     private function getProductImages(Product $product): array
     {
         $images = [];
@@ -1547,8 +1658,11 @@ class ProductFormatter
 
         if ($gallery) {
             foreach ($gallery as $image) {
-                $url = $image->getUrl();
-                if ($url) {
+                $url = $this->getStorefrontUrl()->guard(
+                    (string) $image->getUrl(),
+                    ['product_id' => $product->getId(), 'field' => 'image'],
+                );
+                if ($url !== null) {
                     $images[] = $url;
                 }
             }

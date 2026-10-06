@@ -198,6 +198,9 @@ class FullSyncService
             'started_at' => (int) ($state['started_at'] ?? 0),
             'finished_at' => isset($state['finished_at']) ? (int) $state['finished_at'] : null,
             'error' => $state['error'] ?? null,
+            // Set while a chunk waits to be retried after a server or network error.
+            'retry_error' => RunStateStorage::isActive($state) ? ($state['retry_error'] ?? null) : null,
+            'retry_attempt' => (int) ($state['retry_attempt'] ?? 0),
         ];
 
         if ($status['chunks'] > 0) {

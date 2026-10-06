@@ -79,7 +79,9 @@ class MessageProcessor
             } catch (\Throwable $e) {
                 // Loading the chunk failed (deadlock, lost DB connection):
                 // retry it like a failed delivery.
-                return $this->settle($message, $this->failedReport($e), []);
+                $report = $this->failedReport($e);
+                $this->noteRetry($entity, $session, $message, $report);
+                return $this->settle($message, $report, []);
             }
             $report = $this->eventSender->send(
                 $this->tagWithSession($built['events'], $session),
@@ -98,6 +100,7 @@ class MessageProcessor
                 ]);
             }
 
+            $this->noteRetry($entity, $session, $message, $report);
             return $this->settle($message, $report, $built['failed']);
         } catch (\Throwable $e) {
             $this->recordChunkFailure($entity, $session, $message->getNumber(), $e->getMessage());
@@ -309,6 +312,34 @@ class MessageProcessor
             'message_id' => $messageId,
         ]);
         $this->requeue($chunk->withNextAttempt($this->clock->now()));
+    }
+
+    /**
+     * A chunk re-queued after a server or network error is not a failure
+     * yet, so nothing else tells the admin why the run stopped moving. Keep
+     * the error on the run while it lasts; a delivered chunk clears it.
+     *
+     * @param string $entity
+     * @param string $session
+     * @param SyncMessage $message
+     * @param SendReport $report
+     * @return void
+     */
+    private function noteRetry(string $entity, string $session, SyncMessage $message, SendReport $report): void
+    {
+        try {
+            if ($report->getOutcome() === SendReport::FAILED) {
+                $this->runState->update($entity, $session, [
+                    'retry_error' => mb_substr((string) $report->getError(), 0, 500),
+                    'retry_attempt' => $message->getAttempt() + 1,
+                    'retry_at' => $this->clock->now(),
+                ]);
+            } elseif ($report->isDelivered() && !empty($this->runState->load($entity)['retry_error'])) {
+                $this->runState->update($entity, $session, ['retry_error' => null, 'retry_attempt' => null]);
+            }
+        } catch (\Throwable $e) {
+            $this->logger->warning('Emporiqa: could not record a sync retry', ['error' => $e->getMessage()]);
+        }
     }
 
     private function recordChunkFailure(string $entity, string $session, int $chunkNumber, string $error): void

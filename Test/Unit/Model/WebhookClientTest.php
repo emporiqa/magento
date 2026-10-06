@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Emporiqa\ChatAssistant\Test\Unit\Model;
 
 use Emporiqa\ChatAssistant\Model\Config;
+use Emporiqa\ChatAssistant\Model\ModuleVersion;
+use Emporiqa\ChatAssistant\Model\Signature;
 use Emporiqa\ChatAssistant\Model\Sync\DeliveryResult;
 use Emporiqa\ChatAssistant\Model\WebhookClient;
 use Magento\Framework\HTTP\Client\Curl;
@@ -30,6 +32,7 @@ class WebhookClientTest extends TestCase
 
         $this->config->method('getWebhookEndpoint')->willReturn('https://emporiqa.com/webhooks/sync/store-1/');
         $this->config->method('getWebhookSecret')->willReturn('test-secret');
+        $this->config->method('getStoreId')->willReturn('store-1');
 
         $this->curlFactory->method('create')->willReturn($this->curl);
 
@@ -94,15 +97,50 @@ class WebhookClientTest extends TestCase
         $expectedPayload = json_encode(['events' => $events]);
         $expectedSignature = hash_hmac('sha256', $expectedPayload, 'test-secret');
 
-        $this->curl->expects($this->exactly(2))->method('addHeader')
-            ->willReturnCallback(function (string $name, string $value) use ($expectedSignature) {
-                if ($name === 'X-Webhook-Signature') {
-                    $this->assertEquals($expectedSignature, $value);
-                }
-            });
+        $this->expectBothSignatures($expectedPayload, $expectedSignature);
 
         $this->curl->method('getStatus')->willReturn(200);
         $this->webhookClient->sendBatchEvents($events);
+    }
+
+    /**
+     * Both schemes and the version header on every send: the legacy
+     * X-Webhook-Signature, and scheme 2 (HKDF key, label plugin-to-emporiqa,
+     * over t . "." . body) for platforms that read it.
+     */
+    private function expectBothSignatures(string $payload, string $legacySignature): void
+    {
+        $headers = [];
+        $this->curl->expects($this->exactly(4))->method('addHeader')
+            ->willReturnCallback(function (string $name, string $value) use (&$headers) {
+                $headers[$name] = $value;
+            });
+        $this->curl->method('post')->willReturnCallback(function () use (&$headers, $payload, $legacySignature) {
+            $this->assertSame('application/json', $headers['Content-Type']);
+            $this->assertSame($legacySignature, $headers['X-Webhook-Signature']);
+            $this->assertSame('magento/' . ModuleVersion::VERSION, $headers['X-Emporiqa-Plugin-Version']);
+            $this->assertSame('ok', Signature::verifyHeader(
+                $headers['X-Emporiqa-Webhook-Signature'],
+                $payload,
+                'test-secret',
+                'store-1',
+                Signature::LABEL_INBOUND
+            ));
+        });
+    }
+
+    public function testDryRunReportsClockSkewFromDateHeader(): void
+    {
+        $this->curl->method('getStatus')->willReturn(200);
+        $this->curl->method('getBody')->willReturn('{}');
+        $this->curl->method('getHeaders')->willReturn(['Date' => gmdate('D, d M Y H:i:s', time() - 600) . ' GMT']);
+
+        $result = $this->webhookClient->dryRun([['type' => 'product.created', 'data' => []]]);
+
+        $this->assertEqualsWithDelta(600, $result['clock_skew'], 5);
+        $this->assertNotNull(WebhookClient::clockWarning($result['clock_skew']));
+        $this->assertNull(WebhookClient::clockWarning(90));
+        $this->assertNull(WebhookClient::clockWarning(null));
     }
 
     public function testSendBatchEventsCreatesFreshCurlPerCall(): void
@@ -269,12 +307,7 @@ class WebhookClientTest extends TestCase
         $expectedPayload = json_encode(['events' => $events]);
         $expectedSignature = hash_hmac('sha256', $expectedPayload, 'test-secret');
 
-        $this->curl->expects($this->exactly(2))->method('addHeader')
-            ->willReturnCallback(function (string $name, string $value) use ($expectedSignature) {
-                if ($name === 'X-Webhook-Signature') {
-                    $this->assertEquals($expectedSignature, $value);
-                }
-            });
+        $this->expectBothSignatures($expectedPayload, $expectedSignature);
         $this->curl->method('getStatus')->willReturn(200);
         $this->curl->method('getBody')->willReturn('{}');
 

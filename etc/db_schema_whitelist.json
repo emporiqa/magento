@@ -3,10 +3,38 @@
         "column": {
             "state_hash": true,
             "verifier": true,
-            "created_at": true
+            "created_at": true,
+            "exchanging_at": true
         },
         "index": {
             "EMPORIQA_CONNECT_NONCE_CREATED_AT": true
+        },
+        "constraint": {
+            "PRIMARY": true
+        }
+    },
+    "emporiqa_action_request": {
+        "column": {
+            "request_hash": true,
+            "http_code": true,
+            "response": true,
+            "created_at": true
+        },
+        "index": {
+            "EMPORIQA_ACTION_REQUEST_CREATED_AT": true
+        },
+        "constraint": {
+            "PRIMARY": true
+        }
+    },
+    "emporiqa_action_rate": {
+        "column": {
+            "bucket_hash": true,
+            "hits": true,
+            "expires_at": true
+        },
+        "index": {
+            "EMPORIQA_ACTION_RATE_EXPIRES_AT": true
         },
         "constraint": {
             "PRIMARY": true

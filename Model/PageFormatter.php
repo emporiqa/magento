@@ -27,6 +27,7 @@ class PageFormatter
         private FilterProvider $filterProvider,
         private LoggerInterface $logger,
         private State $appState,
+        private StorefrontUrl $storefrontUrl,
     ) {}
 
     /**
@@ -89,7 +90,13 @@ class PageFormatter
                     $store = $this->storeManager->getStore($storeId);
                     $baseUrl = rtrim($store->getBaseUrl(), '/');
                     $identifier = $storePage->getIdentifier();
-                    $links[$language] = $baseUrl . '/' . ltrim($identifier, '/');
+                    $link = $this->storefrontUrl->guard(
+                        $baseUrl . '/' . ltrim($identifier, '/'),
+                        ['page_id' => $pageId, 'store_id' => $storeId],
+                    );
+                    if ($link !== null) {
+                        $links[$language] = $link;
+                    }
                 } catch (\Throwable $e) {
                     $this->formatErrorCount++;
                     $this->logger->error('Failed to format page for store view', [
@@ -108,7 +115,7 @@ class PageFormatter
 
             $allTitles[$channel] = $titles;
             $allContents[$channel] = $contents;
-            $allLinks[$channel] = $links;
+            $allLinks[$channel] = $links ?: (object) [];
         }
 
         if (empty($allTitles)) {

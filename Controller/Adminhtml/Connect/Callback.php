@@ -66,8 +66,11 @@ class Callback extends Action implements HttpGetActionInterface, CsrfAwareAction
         );
 
         if (!$ok) {
+            $merchantError = $this->connectService->getMerchantError();
             $this->messageManager->addErrorMessage(
-                (string) __('Connect failed. Click Connect to try again, or paste credentials manually.')
+                $merchantError !== ''
+                    ? $merchantError
+                    : (string) __('Connect failed. Click Connect to try again, or paste credentials manually.')
             );
             return $this->redirectToWelcome();
         }

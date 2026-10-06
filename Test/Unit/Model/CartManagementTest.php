@@ -5,12 +5,21 @@ declare(strict_types=1);
 namespace Emporiqa\ChatAssistant\Test\Unit\Model;
 
 use Emporiqa\ChatAssistant\Model\CartManagement;
+use Emporiqa\ChatAssistant\Model\StorefrontProducts;
 use Magento\Catalog\Api\ProductRepositoryInterface;
+use Magento\Catalog\Model\Product;
+use Magento\Catalog\Model\Product\Attribute\Source\Status;
+use Magento\Catalog\Model\Product\Visibility;
+use Magento\ConfigurableProduct\Model\Product\Type\Configurable;
 use Magento\Checkout\Model\Session as CheckoutSession;
 use Magento\ConfigurableProduct\Model\ResourceModel\Product\Type\Configurable as ConfigurableTypeResource;
 use Magento\Framework\App\Request\Http as HttpRequest;
 use Magento\Framework\UrlInterface;
+use Magento\Framework\DataObject;
+use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Quote\Api\CartRepositoryInterface;
+use Magento\Quote\Model\Quote;
+use Magento\Store\Model\Store;
 use Magento\Store\Model\StoreManagerInterface;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
@@ -20,26 +29,178 @@ use Psr\Log\LoggerInterface;
  * Locks in the CSRF guard on the cart mutation endpoints: they identify
  * the customer purely by session cookie on an anonymous webapi resource,
  * so they must reject requests a cross-origin page could produce.
+ *
+ * And that the chat adds only what a shopper of the quote's store view
+ * could add from the storefront: a product on that store's website,
+ * enabled, visible itself or through a visible configurable parent on that
+ * website (never just the first parent id).
  */
 class CartManagementTest extends TestCase
 {
+    private const WEBSITE = 1;
+    private const OTHER_WEBSITE = 2;
+
     private CartManagement $cartManagement;
     private HttpRequest&MockObject $request;
+    private Quote&MockObject $quote;
+    /** @var array<int, Product&MockObject> */
+    private array $catalog = [];
+    /** @var array<int, int[]> child id => configurable parent ids */
+    private array $parents = [];
+    /** @var array<int, array{0: Product, 1: DataObject}> */
+    private array $added = [];
 
     protected function setUp(): void
     {
         $this->request = $this->createMock(HttpRequest::class);
 
+        $this->quote = $this->createMock(Quote::class);
+        $this->quote->method('getStoreId')->willReturn(1);
+        $this->quote->method('getAllVisibleItems')->willReturn([]);
+        $this->quote->method('addProduct')->willReturnCallback(function ($product, $request) {
+            $this->added[] = [$product, $request];
+            return $this->createMock(\Magento\Quote\Model\Quote\Item::class);
+        });
+        $checkoutSession = $this->createMock(CheckoutSession::class);
+        $checkoutSession->method('getQuote')->willReturn($this->quote);
+
+        $store = $this->createMock(Store::class);
+        $store->method('getId')->willReturn(1);
+        $store->method('getWebsiteId')->willReturn(self::WEBSITE);
+        $storeManager = $this->createMock(StoreManagerInterface::class);
+        $storeManager->method('getStore')->willReturn($store);
+
+        $products = $this->createMock(ProductRepositoryInterface::class);
+        $products->method('getById')->willReturnCallback(function ($id) {
+            if (!isset($this->catalog[(int) $id])) {
+                throw new NoSuchEntityException();
+            }
+            return $this->catalog[(int) $id];
+        });
+        $configurableResource = $this->createMock(ConfigurableTypeResource::class);
+        $configurableResource->method('getParentIdsByChild')
+            ->willReturnCallback(fn ($id) => $this->parents[(int) $id] ?? []);
+
         $this->cartManagement = new CartManagement(
-            $this->createMock(CheckoutSession::class),
+            $checkoutSession,
             $this->createMock(CartRepositoryInterface::class),
-            $this->createMock(ProductRepositoryInterface::class),
-            $this->createMock(StoreManagerInterface::class),
+            $storeManager,
             $this->request,
             $this->createMock(UrlInterface::class),
             $this->createMock(LoggerInterface::class),
-            $this->createMock(ConfigurableTypeResource::class),
+            $configurableResource,
+            new StorefrontProducts($products, $storeManager),
         );
+    }
+
+    private function product(
+        int $id,
+        int $websiteId = self::WEBSITE,
+        int $visibility = Visibility::VISIBILITY_BOTH,
+        bool $configurable = false
+    ): Product&MockObject {
+        $product = $this->createMock(Product::class);
+        $product->method('getId')->willReturn($id);
+        $product->method('getWebsiteIds')->willReturn([$websiteId]);
+        $product->method('getStatus')->willReturn(Status::STATUS_ENABLED);
+        $product->method('getVisibility')->willReturn($visibility);
+        $product->method('getData')->willReturnCallback(fn ($key = '') => $key === 'color' ? '5' : null);
+        if ($configurable) {
+            $type = $this->createMock(Configurable::class);
+            $type->method('getConfigurableAttributesAsArray')
+                ->willReturn([['attribute_id' => 93, 'attribute_code' => 'color']]);
+            $product->method('getTypeInstance')->willReturn($type);
+        }
+        return $this->catalog[$id] = $product;
+    }
+
+    private function add(string $variationId): array
+    {
+        $body = (string) json_encode(['items' => [['variation_id' => $variationId, 'quantity' => 1]]]);
+        $this->request->method('getHeader')->willReturnCallback(
+            fn (string $name) => match ($name) {
+                'Content-Type' => 'application/json',
+                'X-Emporiqa-Form-Key' => 'abc123',
+                default => false,
+            }
+        );
+        $this->request->method('getCookie')->willReturnCallback(
+            fn ($name = null, $default = null) => $name === 'form_key' ? 'abc123' : $default
+        );
+        $this->request->method('getContent')->willReturn($body);
+
+        return $this->cartManagement->addItems();
+    }
+
+    public function testAProductOfAnotherWebsiteIsRefused(): void
+    {
+        $this->product(10, self::OTHER_WEBSITE);
+
+        $result = $this->add('variation-10');
+
+        $this->assertFalse($result['success']);
+        $this->assertSame('This product is not available in this store.', $result['error']);
+        $this->assertSame([], $this->added);
+    }
+
+    public function testAHiddenStandaloneProductIsRefused(): void
+    {
+        $this->product(11, self::WEBSITE, Visibility::VISIBILITY_NOT_VISIBLE);
+
+        $result = $this->add('variation-11');
+
+        $this->assertFalse($result['success']);
+        $this->assertSame('This product is not available in this store.', $result['error']);
+        $this->assertSame([], $this->added);
+    }
+
+    public function testAHiddenChildWhoseOnlyParentIsOnAnotherWebsiteIsRefused(): void
+    {
+        $this->product(12, self::WEBSITE, Visibility::VISIBILITY_NOT_VISIBLE);
+        $this->product(20, self::OTHER_WEBSITE, Visibility::VISIBILITY_BOTH, true);
+        $this->parents[12] = [20];
+
+        $result = $this->add('variation-12');
+
+        $this->assertFalse($result['success']);
+        $this->assertSame([], $this->added);
+    }
+
+    public function testAVisibleStandaloneProductIsAdded(): void
+    {
+        $product = $this->product(13);
+
+        $result = $this->add('product-13');
+
+        $this->assertTrue($result['success']);
+        $this->assertSame($product, $this->added[0][0]);
+    }
+
+    public function testAHiddenChildOfAVisibleConfigurableOnThisWebsiteIsAddedThroughIt(): void
+    {
+        $this->product(14, self::WEBSITE, Visibility::VISIBILITY_NOT_VISIBLE);
+        $parent = $this->product(21, self::WEBSITE, Visibility::VISIBILITY_BOTH, true);
+        $this->parents[14] = [21];
+
+        $result = $this->add('variation-14');
+
+        $this->assertTrue($result['success']);
+        $this->assertSame($parent, $this->added[0][0]);
+        $this->assertSame([93 => '5'], $this->added[0][1]->getData('super_attribute'));
+    }
+
+    public function testParentSelectionSkipsAParentOfAnotherWebsiteAndAHiddenOne(): void
+    {
+        $this->product(15, self::WEBSITE, Visibility::VISIBILITY_NOT_VISIBLE);
+        $this->product(22, self::OTHER_WEBSITE, Visibility::VISIBILITY_BOTH, true);
+        $this->product(23, self::WEBSITE, Visibility::VISIBILITY_NOT_VISIBLE, true);
+        $visible = $this->product(24, self::WEBSITE, Visibility::VISIBILITY_BOTH, true);
+        $this->parents[15] = [22, 23, 24];
+
+        $result = $this->add('variation-15');
+
+        $this->assertTrue($result['success']);
+        $this->assertSame($visible, $this->added[0][0]);
     }
 
     private function givenRequest(string $contentType, ?string $headerKey, ?string $cookieKey): void

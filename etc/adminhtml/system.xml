@@ -34,6 +34,15 @@
                     <comment><![CDATA[Copy this URL into your <a href="https://emporiqa.com/platform/store-settings/?tab=integration#order-tracking" target="_blank">Emporiqa dashboard under Settings &rarr; Integration &rarr; Order tracking</a>.]]></comment>
                 </field>
             </group>
+            <group id="rules" translate="label comment" type="text" sortOrder="15" showInDefault="1" showInWebsite="0" showInStore="0">
+                <label>Ready-made rules</label>
+                <frontend_model>Emporiqa\ChatAssistant\Block\Adminhtml\System\Config\RulesFieldset</frontend_model>
+                <comment>Rules tell the chat what to do when a shopper asks for something specific. The rule below reads your Magento orders through this module: click Open in Emporiqa to add it, test it and switch it on there. Rules that do not need your store, such as return requests, are added in Emporiqa under Settings > Rules.</comment>
+                <field id="order_status" translate="label" type="text" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Order status address</label>
+                    <frontend_model>Emporiqa\ChatAssistant\Block\Adminhtml\System\Config\OrderStatusRule</frontend_model>
+                </field>
+            </group>
             <group id="manual_credentials" translate="label comment" type="text" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0">
                 <label>Manual credentials (advanced)</label>
                 <comment><![CDATA[Most stores should use the Connect button above. Use these fields only if the one-click connect did not finish, or if you are pasting credentials from your Emporiqa dashboard.]]></comment>

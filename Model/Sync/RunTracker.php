@@ -153,6 +153,61 @@ class RunTracker
     }
 
     /**
+     * Which of $productIds a live product message not yet taken by a consumer
+     * (NEW or RETRY_REQUIRED) will send. A message in progress is not counted:
+     * it may have read the product already.
+     *
+     * @param int[] $productIds
+     * @return int[]
+     */
+    public function findWaitingLiveProductIds(array $productIds): array
+    {
+        $wanted = array_fill_keys(array_filter(array_map('intval', $productIds)), true);
+        if (empty($wanted)) {
+            return [];
+        }
+
+        $connection = $this->resource->getConnection();
+        // JSON-quoted, like every stored body; no LIKE wildcard to escape in it.
+        $prefix = '"' . implode('|', [SyncMessage::VERSION, SyncMessage::KIND_LIVE, SyncMessage::ENTITY_PRODUCTS])
+            . '|%';
+        $idMatches = [];
+        foreach (array_keys($wanted) as $id) {
+            // The ID list is the last field: "...|<flag>|12,34,56" (JSON-quoted).
+            foreach (['%|' . $id . '"', '%|' . $id . ',%', '%,' . $id . ',%', '%,' . $id . '"'] as $pattern) {
+                $idMatches[] = $connection->quoteInto('m.body LIKE ?', $pattern);
+            }
+        }
+
+        $bodies = $connection->fetchCol(
+            $connection->select()
+                ->from(['m' => $this->resource->getTableName('queue_message')], ['body'])
+                ->joinInner(['s' => $this->resource->getTableName('queue_message_status')], 's.message_id = m.id', [])
+                ->joinInner(['q' => $this->resource->getTableName('queue')], 'q.id = s.queue_id', [])
+                ->where('q.name = ?', self::LIVE_QUEUE)
+                ->where('s.status IN (?)', [self::STATUS_NEW, self::STATUS_RETRY_REQUIRED])
+                ->where('m.body LIKE ?', $prefix)
+                ->where(implode(' OR ', $idMatches))
+        );
+
+        $found = [];
+        foreach ($bodies as $body) {
+            try {
+                $message = SyncMessage::fromString((string) json_decode((string) $body, true));
+            } catch (\InvalidArgumentException $e) {
+                continue;
+            }
+            foreach ($message->getIds() as $id) {
+                if (isset($wanted[$id])) {
+                    $found[$id] = $id;
+                }
+            }
+        }
+
+        return array_values($found);
+    }
+
+    /**
      * Per-queue snapshot for the dashboard.
      *
      * @param string[] $queueNames

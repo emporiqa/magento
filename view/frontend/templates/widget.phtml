@@ -2,10 +2,11 @@
 /**
  * Emporiqa Chat Widget template.
  *
- * Two plain scripts, no inline JavaScript and no RequireJS component, so the
+ * Plain scripts, no inline JavaScript and no RequireJS component, so the
  * widget works on Luma-based themes and on Hyvä alike. The loader reads its
  * configuration from the data attribute and exposes it as
- * window.emporiqaConfig for the cart handler, which must load after it.
+ * window.emporiqaConfig for the cart handler and the customer token script,
+ * which must load after it.
  *
  * @var \Emporiqa\ChatAssistant\Block\Widget $block
  * @var \Magento\Framework\Escaper $escaper
@@ -17,3 +18,4 @@ if (!$block->isEnabled()) {
 <script src="<?= $escaper->escapeUrl($block->getViewFileUrl('Emporiqa_ChatAssistant::js/emporiqa-widget-loader.js')) ?>"
         data-emporiqa-config="<?= $escaper->escapeHtmlAttr($block->getWidgetConfigJson()) ?>"></script>
 <script src="<?= $escaper->escapeUrl($block->getViewFileUrl('Emporiqa_ChatAssistant::js/emporiqa-cart.js')) ?>"></script>
+<script src="<?= $escaper->escapeUrl($block->getViewFileUrl('Emporiqa_ChatAssistant::js/emporiqa-customer-token.js')) ?>" defer></script>

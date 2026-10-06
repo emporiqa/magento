@@ -158,6 +158,27 @@ class MessageProcessorTest extends TestCase
         $this->assertSame(1, $this->published[0]->getAttempt());
     }
 
+    /**
+     * A re-queued chunk is not a failure, so the run keeps the error while it
+     * lasts: it is all the dashboard has to say why the sync stopped moving.
+     */
+    public function testRetriedChunkKeepsTheErrorOnTheRunUntilAChunkIsDelivered(): void
+    {
+        $this->builderReturns([$this->event('product-1')]);
+        $this->eventSender->method('send')->willReturnOnConsecutiveCalls(
+            $this->report(SendReport::FAILED, 'HTTP 502 (no response body)'),
+            $this->report(SendReport::DELIVERED)
+        );
+
+        $this->processor->process($this->chunk(), 60);
+        $this->assertSame('HTTP 502 (no response body)', $this->state['retry_error']);
+        $this->assertSame(1, $this->state['retry_attempt']);
+        $this->assertSame(RunStateStorage::STATUS_RUNNING, $this->state['status']);
+
+        $this->processor->process($this->published[0], 60);
+        $this->assertNull($this->state['retry_error']);
+    }
+
     public function testChunkGivesUpAfterMaxAttemptsAndRecordsTheFailure(): void
     {
         $this->builderReturns([$this->event('product-1')]);

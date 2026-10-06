@@ -6,6 +6,9 @@ namespace Emporiqa\ChatAssistant\Test\Unit\Model;
 
 use Emporiqa\ChatAssistant\Model\Config;
 use Emporiqa\ChatAssistant\Model\PageFormatter;
+use Emporiqa\ChatAssistant\Model\StorefrontUrl;
+use Magento\Backend\App\Area\FrontNameResolver;
+use Magento\Catalog\Model\Product\Url as ProductUrl;
 use Magento\Cms\Api\Data\PageInterface;
 use Magento\Cms\Api\PageRepositoryInterface;
 use Magento\Cms\Model\Template\Filter;
@@ -53,6 +56,7 @@ class PageFormatterTest extends TestCase
             $filterProvider,
             $logger,
             $this->frontendState(),
+            $this->storefrontUrl(),
         );
     }
 
@@ -138,6 +142,55 @@ class PageFormatterTest extends TestCase
         $this->assertEquals('page-10', $events[0]['data']['identification_number']);
         $this->assertArrayHasKey('', $events[0]['data']['titles']);
         $this->assertEquals('Global Page', $events[0]['data']['titles']['']['en-us']);
+    }
+
+    /**
+     * A page link that lands in the admin (a store base URL misconfigured
+     * to the backend) is dropped, never sent to shoppers.
+     */
+    public function testAdminPageLinkIsDropped(): void
+    {
+        $config = $this->createMock(Config::class);
+        $config->method('getEnabledStoreViewIds')->willReturn([1]);
+        $config->method('getLanguageCode')->willReturn('en-us');
+        $config->method('getChannel')->willReturn('');
+        $store = $this->createMock(Store::class);
+        $store->method('getBaseUrl')->willReturn('https://shop.test/admin_3k05m86/');
+        $storeManager = $this->createMock(StoreManagerInterface::class);
+        $storeManager->method('getStore')->willReturn($store);
+        $filter = $this->createMock(Filter::class);
+        $filter->method('filter')->willReturnArgument(0);
+        $filterProvider = $this->createMock(FilterProvider::class);
+        $filterProvider->method('getPageFilter')->willReturn($filter);
+        $page = $this->createPageMock(15, 'About Us', 'about-us', '<p>Hi</p>', [0]);
+        $this->pageRepository->method('getById')->willReturn($page);
+
+        $formatter = new PageFormatter(
+            $config,
+            $storeManager,
+            $this->pageRepository,
+            $this->createMock(Emulation::class),
+            $filterProvider,
+            $this->createMock(LoggerInterface::class),
+            $this->frontendState(),
+            $this->storefrontUrl(),
+        );
+
+        $data = $formatter->format($page)[0]['data'];
+
+        $this->assertSame('{}', json_encode($data['links']['']));
+    }
+
+    private function storefrontUrl(): StorefrontUrl
+    {
+        $frontName = $this->createMock(FrontNameResolver::class);
+        $frontName->method('getFrontName')->willReturn('admin_3k05m86');
+
+        return new StorefrontUrl(
+            $this->createMock(ProductUrl::class),
+            $frontName,
+            $this->createMock(LoggerInterface::class),
+        );
     }
 
     private function createPageMock(

@@ -35,7 +35,7 @@ class SyncMessage
     public const ENTITY_PRODUCTS = 'products';
     public const ENTITY_PAGES = 'pages';
 
-    private const VERSION = 'v1';
+    public const VERSION = 'v1';
     private const EMPTY_FIELD = '-';
     private const CREATED_FLAG = 'c';
 

@@ -3,9 +3,14 @@
  ~ One-click connect handshake state.
  ~
  ~ Each row holds the PKCE verifier for a single in-flight handshake,
- ~ keyed by SHA-256 of the random state token. Rows expire after 5 min
- ~ (ConnectService::NONCE_TTL_SECONDS) and are consumed atomically on
- ~ callback. Never holds merchant secrets or PII.
+ ~ keyed by SHA-256 of the random state token. A row is pending for up to
+ ~ 5 min (ConnectService::NONCE_TTL_SECONDS), then claimed by the callback
+ ~ (exchanging_at) and kept while /connect/exchange runs, because Emporiqa
+ ~ proves the shop origin by asking for HMAC(verifier, nonce) meanwhile;
+ ~ deleted when the exchange returns. Never holds merchant secrets or PII.
+ ~
+ ~ emporiqa_action_request / emporiqa_action_rate: request_id replay and
+ ~ rate-limit counters for the Order status rule (Model/Actions/RequestGuard).
  -->
 <schema xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="urn:magento:framework:Setup/Declaration/Schema/etc/schema.xsd">
@@ -13,11 +18,35 @@
         <column xsi:type="varchar" name="state_hash" nullable="false" length="64" comment="SHA-256 of state, hex"/>
         <column xsi:type="varchar" name="verifier" nullable="false" length="128" comment="PKCE code verifier"/>
         <column xsi:type="int" name="created_at" padding="10" unsigned="true" nullable="false" comment="Unix timestamp"/>
+        <column xsi:type="int" name="exchanging_at" padding="10" unsigned="true" nullable="true" comment="Unix timestamp the callback claimed it"/>
         <constraint xsi:type="primary" referenceId="PRIMARY">
             <column name="state_hash"/>
         </constraint>
         <index referenceId="EMPORIQA_CONNECT_NONCE_CREATED_AT" indexType="btree">
             <column name="created_at"/>
+        </index>
+    </table>
+    <table name="emporiqa_action_request" resource="default" engine="innodb" comment="Emporiqa action request_id replay">
+        <column xsi:type="varchar" name="request_hash" nullable="false" length="64" comment="SHA-256 of request_id, hex"/>
+        <column xsi:type="smallint" name="http_code" padding="5" unsigned="true" nullable="false" comment="HTTP code answered"/>
+        <column xsi:type="mediumtext" name="response" nullable="false" comment="Body answered"/>
+        <column xsi:type="int" name="created_at" padding="10" unsigned="true" nullable="false" comment="Unix timestamp"/>
+        <constraint xsi:type="primary" referenceId="PRIMARY">
+            <column name="request_hash"/>
+        </constraint>
+        <index referenceId="EMPORIQA_ACTION_REQUEST_CREATED_AT" indexType="btree">
+            <column name="created_at"/>
+        </index>
+    </table>
+    <table name="emporiqa_action_rate" resource="default" engine="innodb" comment="Emporiqa action rate-limit counters">
+        <column xsi:type="varchar" name="bucket_hash" nullable="false" length="64" comment="SHA-256 of bucket and window, hex"/>
+        <column xsi:type="int" name="hits" padding="10" unsigned="true" nullable="false" comment="Calls in the window"/>
+        <column xsi:type="int" name="expires_at" padding="10" unsigned="true" nullable="false" comment="Window end, Unix timestamp"/>
+        <constraint xsi:type="primary" referenceId="PRIMARY">
+            <column name="bucket_hash"/>
+        </constraint>
+        <index referenceId="EMPORIQA_ACTION_RATE_EXPIRES_AT" indexType="btree">
+            <column name="expires_at"/>
         </index>
     </table>
 </schema>

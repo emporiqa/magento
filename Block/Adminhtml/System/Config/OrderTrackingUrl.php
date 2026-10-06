@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Emporiqa\ChatAssistant\Block\Adminhtml\System\Config;
 
 use Emporiqa\ChatAssistant\Model\Config as EmporiqaConfig;
+use Emporiqa\ChatAssistant\Model\ConnectService;
 use Magento\Backend\Block\Template\Context;
 use Magento\Config\Block\System\Config\Form\Field;
 use Magento\Framework\Data\Form\Element\AbstractElement;
@@ -14,6 +15,7 @@ class OrderTrackingUrl extends Field
     public function __construct(
         Context $context,
         private EmporiqaConfig $emporiqaConfig,
+        private ConnectService $connectService,
         array $data = [],
     ) {
         parent::__construct($context, $data);
@@ -28,6 +30,14 @@ class OrderTrackingUrl extends Field
     {
         if (!$this->emporiqaConfig->isEnabled()) {
             return '';
+        }
+        // Kept working for stores set up before 1.4.0; the Order status
+        // rule replaces it where Emporiqa offers ready-made rules.
+        if ($this->connectService->getRulesStatus()['available']) {
+            $element->setData('label', (string) __('Order Tracking URL (old)'));
+            $element->setData('comment', $this->_escaper->escapeHtml((string) __(
+                'Kept so that stores set up before version 1.4.0 keep answering order questions. The Order status rule under Ready-made rules below replaces it. Once that rule is on, remove this address from your Emporiqa dashboard (Settings > Integration > For your developer > Order tracking API URL).'
+            )));
         }
         return parent::render($element);
     }

@@ -273,7 +273,7 @@ require(['jquery'], function ($) {
     }
 
     function collectDryRunWarnings(data) {
-        var warnings = [];
+        var warnings = data.clock_warning ? [data.clock_warning] : [];
         var events = (data.dry_run && data.dry_run.events) || [];
         for (var i = 0; i < events.length; i++) {
             var evWarnings = events[i].warnings || [];
@@ -337,6 +337,26 @@ require(['jquery'], function ($) {
         log(LABELS[entity] + ' sync ' + status.status + '. ' + (status.error || ''), 'error');
     }
 
+    var lastRetry = { products: null, pages: null };
+
+    // A chunk that hit a server or network error is retried with growing
+    // back-off; say so once per new error instead of looking stuck.
+    function reportRetry(entity, status) {
+        var error = status && isActive(status) ? status.retry_error : null;
+        var key = error || null;
+        if (key && key !== lastRetry[entity]) {
+            log(
+                'Emporiqa could not be reached (' + error + '). The sync is not lost: failed chunks are retried '
+                    + 'automatically with growing pauses, and nothing is removed from Emporiqa until every chunk '
+                    + 'is delivered.',
+                'error',
+            );
+        } else if (!key && lastRetry[entity] && isActive(status)) {
+            log('Emporiqa is answering again; the sync continues.');
+        }
+        lastRetry[entity] = key;
+    }
+
     // Poll the sync status. Each request also sends one queued chunk from
     // this page, so the sync moves even where the queue consumers don't run.
     function poll(entity, onDone) {
@@ -362,6 +382,7 @@ require(['jquery'], function ($) {
                     }
 
                     renderStatus(entity, data.status);
+                    reportRetry(entity, data.status);
 
                     if (!isActive(data.status)) {
                         polling[entity] = false;

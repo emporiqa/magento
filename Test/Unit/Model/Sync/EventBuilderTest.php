@@ -7,6 +7,7 @@ namespace Emporiqa\ChatAssistant\Test\Unit\Model\Sync;
 use Emporiqa\ChatAssistant\Model\PageFormatter;
 use Emporiqa\ChatAssistant\Model\ProductFormatter;
 use Emporiqa\ChatAssistant\Model\Sync\EventBuilder;
+use Emporiqa\ChatAssistant\Model\Sync\RunTracker;
 use Magento\Catalog\Api\ProductRepositoryInterface;
 use Magento\Catalog\Model\Product;
 use Magento\Catalog\Model\Product\Attribute\Source\Status;
@@ -30,6 +31,10 @@ class EventBuilderTest extends TestCase
     private Configurable&MockObject $configurableType;
     private PageRepositoryInterface&MockObject $pageRepository;
     private PageFormatter&MockObject $pageFormatter;
+    /**
+     * @var RunTracker&MockObject
+     */
+    private MockObject $runTracker;
 
     protected function setUp(): void
     {
@@ -39,6 +44,7 @@ class EventBuilderTest extends TestCase
         $this->configurableType = $this->createMock(Configurable::class);
         $this->pageRepository = $this->createMock(PageRepositoryInterface::class);
         $this->pageFormatter = $this->createMock(PageFormatter::class);
+        $this->runTracker = $this->createMock(RunTracker::class);
 
         $this->builder = new EventBuilder(
             $this->productCollectionFactory,
@@ -49,6 +55,7 @@ class EventBuilderTest extends TestCase
             $this->pageRepository,
             $this->pageFormatter,
             $this->createMock(LoggerInterface::class),
+            $this->runTracker,
         );
     }
 
@@ -103,7 +110,8 @@ class EventBuilderTest extends TestCase
 
     public function testProductVisibleInNoStoreViewIsDeleted(): void
     {
-        // Disabled in every enabled store view: the formatter returns nothing.
+        // Disabled or Not Visible Individually in every enabled store view (e.g. its
+        // visibility was just set to hidden): the formatter returns nothing.
         $product = $this->product(12, Status::STATUS_DISABLED);
         $this->productRepository->method('getById')->willReturn($product);
         $this->configurableType->method('getParentIdsByChild')->willReturn([]);
@@ -146,6 +154,98 @@ class EventBuilderTest extends TestCase
         $built = $this->builder->buildForLive('products', [17], false);
 
         $this->assertSame(['product.updated', 'product.updated'], array_column($built['events'], 'type'));
+    }
+
+    /**
+     * Creating a configurable saves each new child and then the parent, so one
+     * message (or several) holds the children and the parent. The family goes
+     * out once, from the parent, not once more per child.
+     */
+    public function testFamilyIsSentOncePerMessageWhenChildrenComeWithTheirParent(): void
+    {
+        $products = [
+            25 => $this->product(25, Status::STATUS_ENABLED),
+            26 => $this->product(26, Status::STATUS_ENABLED),
+            27 => $this->product(27, Status::STATUS_ENABLED),
+        ];
+        $this->productRepository->method('getById')->willReturnCallback(fn ($id) => $products[$id]);
+        $this->configurableType->method('getParentIdsByChild')
+            ->willReturnCallback(fn ($id) => $id === 27 ? [] : [27]);
+        $this->runTracker->expects($this->never())->method('findWaitingLiveProductIds');
+        $this->productFormatter->expects($this->once())->method('format')->with($products[27], true)
+            ->willReturn($this->family(27, [25, 26], 'product.created'));
+
+        $built = $this->builder->buildForLive('products', [25, 26, 27], true);
+
+        $this->assertSame(
+            ['product-27', 'variation-25', 'variation-26'],
+            array_map(fn (array $e) => $e['data']['identification_number'], $built['events'])
+        );
+    }
+
+    public function testChildWhoseParentIsStillWaitingInTheQueueIsLeftToTheParent(): void
+    {
+        $this->productRepository->method('getById')->willReturn($this->product(25, Status::STATUS_ENABLED));
+        $this->configurableType->method('getParentIdsByChild')->willReturn([27]);
+        $this->runTracker->expects($this->once())->method('findWaitingLiveProductIds')->with([27])->willReturn([27]);
+        $this->productFormatter->expects($this->never())->method('format');
+
+        $built = $this->builder->buildForLive('products', [25], true);
+
+        $this->assertSame(['events' => [], 'failed' => []], $built);
+    }
+
+    /** A single edit of a variation sends its family, as before. */
+    public function testChildEditedAloneSendsItsFamily(): void
+    {
+        $child = $this->product(25, Status::STATUS_ENABLED);
+        $this->productRepository->method('getById')->willReturn($child);
+        $this->configurableType->method('getParentIdsByChild')->willReturn([27]);
+        $this->runTracker->method('findWaitingLiveProductIds')->willReturn([]);
+        $this->productFormatter->expects($this->once())->method('format')->with($child)
+            ->willReturn($this->family(27, [25, 26]));
+
+        $built = $this->builder->buildForLive('products', [25], false);
+
+        $this->assertCount(3, $built['events']);
+    }
+
+    public function testSiblingsInOneMessageSendTheirFamilyOnce(): void
+    {
+        $products = [
+            25 => $this->product(25, Status::STATUS_ENABLED),
+            26 => $this->product(26, Status::STATUS_ENABLED),
+        ];
+        $this->productRepository->method('getById')->willReturnCallback(fn ($id) => $products[$id]);
+        $this->configurableType->method('getParentIdsByChild')->willReturn([27]);
+        $this->runTracker->method('findWaitingLiveProductIds')->willReturn([]);
+        $this->productFormatter->expects($this->once())->method('format')->willReturn($this->family(27, [25, 26]));
+
+        $this->builder->buildForLive('products', [25, 26], false);
+    }
+
+    /** Only a disabled variation's own message sends its delete, so it is never skipped. */
+    public function testDisabledChildIsProcessedEvenWhenItsParentIsWaiting(): void
+    {
+        $this->productRepository->method('getById')->willReturn($this->product(25, Status::STATUS_DISABLED));
+        $this->configurableType->method('getParentIdsByChild')->willReturn([27]);
+        $this->runTracker->expects($this->never())->method('findWaitingLiveProductIds');
+        $this->productFormatter->method('format')->willReturn($this->family(27, [26]));
+
+        $built = $this->builder->buildForLive('products', [25], false);
+
+        $this->assertSame('variation-25', $built['events'][0]['data']['identification_number']);
+        $this->assertSame('product.deleted', $built['events'][0]['type']);
+    }
+
+    public function testQueueReadErrorSendsTheFamily(): void
+    {
+        $this->productRepository->method('getById')->willReturn($this->product(25, Status::STATUS_ENABLED));
+        $this->configurableType->method('getParentIdsByChild')->willReturn([27]);
+        $this->runTracker->method('findWaitingLiveProductIds')->willThrowException(new \RuntimeException('db gone'));
+        $this->productFormatter->expects($this->once())->method('format')->willReturn($this->family(27, [25]));
+
+        $this->builder->buildForLive('products', [25], false);
     }
 
     public function testFormattingErrorIsReportedNotDropped(): void
@@ -221,6 +321,20 @@ class EventBuilderTest extends TestCase
         $this->pageFormatter->expects($this->never())->method('format');
 
         $this->builder->buildForLive('pages', [4], false);
+    }
+
+    /**
+     * @param int[] $childIds
+     * @return array<int, array<string, mixed>>
+     */
+    private function family(int $parentId, array $childIds, string $type = 'product.updated'): array
+    {
+        $events = [['type' => $type, 'data' => ['identification_number' => 'product-' . $parentId]]];
+        foreach ($childIds as $childId) {
+            $events[] = ['type' => $type, 'data' => ['identification_number' => 'variation-' . $childId]];
+        }
+
+        return $events;
     }
 
     private function product(int $id, int $status): Product&MockObject

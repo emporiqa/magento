@@ -113,6 +113,8 @@ class Widget extends Template implements IdentityInterface
             'language' => $this->getLanguage(),
             'currency' => $this->getCurrency(),
             'channel' => $this->getChannel(),
+            // Fetched only when a signed-in shopper opens the chat.
+            'tokenUrl' => $this->getUrl('emporiqa/token', ['_secure' => true, '_nosid' => true]),
         ];
 
         return json_encode(
