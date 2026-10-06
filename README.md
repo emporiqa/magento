@@ -1,6 +1,6 @@
 # Emporiqa: AI Chatbot for Magento 2
 
-The [Emporiqa](https://emporiqa.com) AI chatbot for Magento 2 (Open Source and Adobe Commerce) reads the question your search bar cannot: say a shopper types something like "waterproof, under $150, in stock in my size", and your search returns 200 results with none of them matching. Emporiqa is an online salesperson that closes sales in your store: shoppers describe what they need or upload a photo of something they like, it finds matching products from your catalog, handles objections like "too expensive" with alternatives instead of a discount, answers questions from your CMS pages, and walks shoppers to cart and checkout in 65+ languages. This module syncs your product catalog and CMS pages to Emporiqa, embeds the chat widget on your storefront, and exposes endpoints for in-chat cart operations and order tracking.
+The [Emporiqa](https://emporiqa.com) AI chatbot for Magento 2 (Open Source and Adobe Commerce) reads the question your search bar cannot: say a shopper types something like "waterproof, under $150, in stock in my size", and your search returns 200 results with none of them matching. Emporiqa is an online salesperson that closes sales in your store: shoppers describe what they need or upload a photo of something they like, it finds matching products from your catalog, handles objections like "too expensive" with alternatives instead of a discount, answers questions from your CMS pages, and walks shoppers to cart and checkout in 65+ languages. This module syncs your product catalog and CMS pages to Emporiqa, embeds the chat widget on your storefront, and exposes endpoints for in-chat cart operations and order status lookups.
 
 [![Emporiqa chat widget open on a storefront, answering which noise cancelling headphones under 400 euros suit long flights: it names the Sennheiser Momentum 4 for up to 60 hours with ANC and the Sony WH-1000XM5 at 250 g, and shows both as product cards with photo, price and a Cart button, above a message box with a photo button and a voice button](docs/images/lead-answer.webp)](https://demo.emporiqa.com)
 
@@ -43,7 +43,7 @@ Download from the [Adobe Commerce Marketplace](https://commercemarketplace.adobe
 
 **Prefer to paste credentials yourself?** Open **Stores > Configuration > Emporiqa > Chat Assistant** and expand **Manual credentials (advanced)**. Paste a **Store ID** and **Connection Secret** from your Emporiqa dashboard under **Settings > Integration > Integration overview**. Use this path when the one-click handshake cannot finish (corporate proxy, no outbound HTTPS from the admin, or restoring a backup). Both flows reach the same place.
 
-For "Where is my order?", add the **Order status** rule in Emporiqa (**Settings > Rules**, or **Open in Emporiqa** under **Ready-made rules** on the configuration page). If Emporiqa asks for the address, copy the **Order status address** shown under **Ready-made rules** into the rule. Stores set up before 1.4.0 keep their **Order Tracking URL** working until they switch.
+For "Where is my order?", add the **Order status** rule in Emporiqa (**Settings > Rules**, or **Open in Emporiqa** under **Ready-made rules** on the configuration page). If Emporiqa asks for the address, copy the **Order status address** shown under **Ready-made rules** into the rule.
 
 ## Configuration
 
@@ -56,13 +56,13 @@ All settings live at **Stores > Configuration > Emporiqa > Chat Assistant**. The
 | Enabled Store Views | Store views to sync and show the widget on | Every active store view |
 | Brand Attribute | Product attribute holding the brand or manufacturer. Leave empty only if your catalog has no brand concept | (none) |
 | Order status address | Read-only address for the Order status rule in Emporiqa, under **Ready-made rules** (shown once Emporiqa offers rules to the store) | auto-generated |
-| Order Tracking URL | The older order lookup, kept for stores that set it up before 1.4.0; the Order status rule replaces it | auto-generated |
 | Sync Products | Real-time product sync | On |
 | Sync CMS Pages | Real-time CMS page sync | On |
 | Catch Changes from Imports | Every 5 minutes, also send products whose `updated_at` changed. Turn on if products change through imports, ERP or PIM integrations, or direct database writes, which skip Magento's save events | Off |
 | Batch Size | Events per webhook request (max 500) | 50 |
+| Storefront base URL | Per store view, under **Storefront address**. Only for a storefront Magento does not render, see [When Magento does not render your storefront](#when-magento-does-not-render-your-storefront) | (empty: Magento's own address) |
 
-The module is active whenever Store ID and Connection Secret are both set. There is no separate Enabled toggle. To pause it without uninstalling, clear the Store ID or run `bin/magento module:disable Emporiqa_ChatAssistant`. Order tracking and in-chat cart operations are always enabled, and order tracking always verifies the customer's billing email. No configuration needed.
+The module is active whenever Store ID and Connection Secret are both set. There is no separate Enabled toggle. To pause it without uninstalling, clear the Store ID or run `bin/magento module:disable Emporiqa_ChatAssistant`. In-chat cart operations are always enabled. No configuration needed.
 
 For a staging Emporiqa environment, set `system/default/emporiqa/advanced/base_url` in `app/etc/env.php`. The admin-facing field was removed in v1.1.1; the env override is still honored.
 
@@ -205,22 +205,25 @@ X-Emporiqa-Form-Key: <value of the form_key cookie>
 
 ## Order status rule
 
-`POST /emporiqa/action/orderstatus` (and `/emporiqa/action/verify` for the address check). The base, `/emporiqa/action/` on the default store view's secure URL, is sent to Emporiqa at connect. Requests are signed with per-purpose keys derived from the connection secret (`X-Emporiqa-Action-Signature`, valid for 5 minutes, either secret accepted while you change it) and every answer is signed back (`X-Emporiqa-Response-Signature`). Only orders of the enabled store views are found; a guest gives the order's email, a signed-in customer only the order number. An unknown order and a wrong email get the same `not_found`. Lookups are limited per order number and per email (10 per 10 minutes) and per store (300), and a repeated `request_id` gets the same answer for 10 minutes. The `emporiqa_order_status_data` event (with `order` and `transport`) lets you adjust the data.
+`POST /rest/V1/emporiqa/action/orderstatus` (and `/rest/V1/emporiqa/action/verify` for the address check), on Magento's REST API, so it answers where Magento's storefront is switched off too. The base, `rest/V1/emporiqa/action/` on the default store view's secure link address (without a store code), is the **Order status address** on the configuration page and is sent to Emporiqa at connect. The module answers these routes itself, so the signed body and its signature header reach Emporiqa exactly as signed. The storefront routes of 1.4.0 (`/emporiqa/action/orderstatus`, `/verify`, `/customerprices`) still answer, for stores whose rule was set up with them; reconnecting moves the store to the REST address. Requests are signed with per-purpose keys derived from the connection secret (`X-Emporiqa-Action-Signature`, valid for 5 minutes, either secret accepted while you change it) and every answer is signed back (`X-Emporiqa-Response-Signature`). Only orders of the enabled store views are found; a guest gives the order's email, a signed-in customer only the order number. An unknown order and a wrong email get the same `not_found`. Lookups are limited per order number and per email (10 per 10 minutes) and per store (300), and a repeated `request_id` gets the same answer for 10 minutes.
+
+A found order answers with its status (`status_code`, `status_label`, `placed_at`, `tracking`) and its contents: `order_number`, `customer_name`, `currency`, `items` (up to 50: `name`, `sku`, `quantity`, `unit_price`, `total_price`, `variant` such as "Blue / XL"), `totals` (`subtotal`, `shipping`, `tax`, `discount` as a positive amount taken off, `total`), `payment_method`, `payment_status` (read from the paid and refunded amounts: paid, partially paid, pending, refunded, partially refunded), `shipping_method`, `shipping_address` and `billing_address` (`name`, `company`, `address1`, `address2`, `postcode`, `city`, `region`, `country` as an ISO code, `phone`). Amounts are numbers in the order's currency, with or without tax as the store view's sales display shows them (Stores > Configuration > Sales > Tax > Orders, Invoices, Credit Memos Display Settings); `tax` is informational and already in `total` when prices include tax. Keys the order has no value for are left out (a virtual order has no shipping keys). The customer's email and any customer or internal id are never sent back. Magento has no order fees, delivery time or expected delivery date of its own, so `fees`, `delivery_time` and `estimated_delivery` are not sent.
+
+The `emporiqa_order_status_data` event (with `order` and `transport`) runs after all of this is filled, so an observer can change any key. Put your own fields under `extra` (string keys; strings, numbers, booleans, or nested objects and lists up to 3 levels; Emporiqa keeps 30 keys and 500 characters per string):
+
+```php
+public function execute(\Magento\Framework\Event\Observer $observer): void
+{
+    $transport = $observer->getData('transport');
+    $data = $transport->getData('data');
+    $data['extra']['gift_message'] = (bool) $observer->getData('order')->getGiftMessageId();
+    $transport->setData('data', $data);
+}
+```
 
 ## Customer prices action
 
-`POST /emporiqa/action/customerprices`, signed and answered like the Order status rule, for Emporiqa to quote a signed-in shopper their own prices. The request names the customer (from the signed-in customer token Emporiqa verified), up to 20 synced product ids (`product-123`, `variation-456`), and the channel, language, currency and country. Magento computes the prices as that customer in the matching store view: group prices, tier prices and catalog price rules of their customer group, special prices on their dates, and tax for their group's tax class and default address, shown with or without tax as the store view shows them. Products they cannot open there are left out (`found` with an empty `products` when none is left), and an unknown customer gets `not_found`. The answer holds prices only (`current_price`, `regular_price`, `price_incl_tax`, `price_excl_tax`, `tier_prices`, `prices_include_tax` per product and variation, and `variations` for a configurable product), product-level only: cart price rules and coupons are not included. Limited per customer (30 per 10 minutes) and per store (600). Nothing is saved and no cart is touched.
-
-## Order tracking API (older)
-
-`POST /rest/V1/emporiqa/order/tracking`. Emporiqa signs the request body with HMAC-SHA256 using your connection secret and sends it in the `X-Emporiqa-Signature` header. Requests older than 5 minutes are rejected. Email verification is always required: the customer's email must match the order's billing email, and a mismatch returns 404 so the endpoint never leaks whether an order exists.
-
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| `order_identifier` | string | Yes | The order ID or increment ID |
-| `timestamp` | integer | Yes | Unix timestamp of the request |
-| `user_id` | string | No | Customer ID, when the shopper is identified |
-| `verification_fields` | object | No | For example `{"email": "john@example.com"}` |
+`POST /rest/V1/emporiqa/action/customerprices` (the 1.4.0 storefront route `/emporiqa/action/customerprices` still answers), signed and answered like the Order status rule, for Emporiqa to quote a signed-in shopper their own prices. The request names the customer (from the signed-in customer token Emporiqa verified), up to 20 synced product ids (`product-123`, `variation-456`), and the channel, language, currency and country. Magento computes the prices as that customer in the matching store view: group prices, tier prices and catalog price rules of their customer group, special prices on their dates, and tax for their group's tax class and default address, shown with or without tax as the store view shows them. Products they cannot open there are left out (`found` with an empty `products` when none is left), and an unknown customer gets `not_found`. The answer holds prices only (`current_price`, `regular_price`, `price_incl_tax`, `price_excl_tax`, `tier_prices`, `prices_include_tax` per product and variation, and `variations` for a configurable product), product-level only: cart price rules and coupons are not included. Limited per customer (30 per 10 minutes) and per store (600). Nothing is saved and no cart is touched.
 
 ## Widget
 
@@ -236,6 +239,17 @@ Parameters are set for you:
 | `language` | Current store view language mapping |
 | `currency` | Current store currency |
 | `channel` | Magento website code (always sent) |
+
+## When Magento does not render your storefront
+
+Some stores keep Magento for the catalog and orders but show shoppers a separate frontend on another address, with Magento's own storefront switched off. The module then still syncs the catalog, but Magento builds every product and CMS page link on its own address, where nothing answers.
+
+- **Storefront base URL** (Stores > Configuration > Emporiqa > Chat Assistant > Storefront address, store view scope): product and CMS page links in the chat, and the cart's product links, take this address instead of Magento's, with Magento's path kept as it is (URL key, URL suffix, category path, so a product `https://m2.example.com/blue-chair` becomes `https://www.example.com/blue-chair`). Your frontend must open products and pages at those same paths. A product without a URL rewrite gets no link at all, since `catalog/product/view/id/…` only exists on Magento's storefront. Image links stay on Magento's media address. Leave it empty when Magento renders the storefront; nothing changes then. Run Sync Products and Sync Pages after changing it. If your frontend does not show Magento's CMS pages, turn off **Sync CMS Pages**.
+- **Storefront check**: Test Connection (Sync Dashboard and `bin/magento emporiqa:test-connection`) opens one product link per enabled store view (at most three) and the module's Order status address (`/rest/V1/emporiqa/action/verify`), and warns when they answer 404. The Sync Dashboard shows the same warning, from a check cached for a day (changing a Storefront base URL or flushing the configuration cache clears it). The check runs from the admin only, never on a shopper's request.
+- **Widget**: the chat widget is added by Magento's page layout, so it does not appear on a frontend Magento does not render. Add it there with the [embed code](https://emporiqa.com/docs/widget-embedding/). In-chat cart changes, and recognising a signed-in shopper, use this module's scripts on Magento's pages and are not available there.
+- **Order status rule**: Emporiqa calls it on Magento's REST API (`/rest/V1/emporiqa/action/`), so it works with the storefront switched off as long as `/rest/` is reachable from the internet (Test Connection warns when it is not). A guest gives the order number and the order's email. One-click connect works too (it runs in the admin, and Emporiqa checks the shop through the same REST address).
+- **Signed-in shoppers and customer prices**: the chat learns who is signed in from this module's script on Magento's pages (`POST /emporiqa/token` with the shopper's Magento session). A frontend Magento does not render has neither, so the chat treats every shopper there as a guest: Order status asks for the order's email, and customer prices are not used.
+- Sync is unaffected: it runs from product saves, cron and the message queue, not from storefront visits.
 
 ## Pricing
 

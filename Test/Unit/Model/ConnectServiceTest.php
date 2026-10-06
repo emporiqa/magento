@@ -57,7 +57,11 @@ class ConnectServiceTest extends TestCase
         $resource->method('getTableName')->willReturnArgument(0);
 
         $store = $this->createMock(Store::class);
-        $store->method('getBaseUrl')->willReturnCallback(fn () => $this->baseUrl);
+        $store->method('getBaseUrl')->willReturnCallback(
+            fn ($type = 'link', $secure = null) => $type === \Magento\Framework\UrlInterface::URL_TYPE_DIRECT_LINK
+                ? $this->baseUrl
+                : $this->baseUrl . 'default/'
+        );
         $storeManager = $this->createMock(StoreManagerInterface::class);
         $storeManager->method('getDefaultStoreView')->willReturn($store);
         $storeManager->method('getStore')->willReturn($store);
@@ -87,13 +91,18 @@ class ConnectServiceTest extends TestCase
         );
     }
 
-    public function testActionsBaseUrlIsHttpsOnly(): void
+    /**
+     * The REST base on the direct link base: no store code (the mocked link
+     * base adds one, the direct one does not), a subdirectory or index.php
+     * kept. REST is what answers on a headless Magento.
+     */
+    public function testActionsBaseUrlIsTheRestBaseAndHttpsOnly(): void
     {
         $service = $this->service();
-        $this->assertSame('https://shop.example/emporiqa/action/', $service->actionsBaseUrl());
+        $this->assertSame('https://shop.example/rest/V1/emporiqa/action/', $service->actionsBaseUrl());
 
-        $this->baseUrl = 'https://shop.example/de/';
-        $this->assertSame('https://shop.example/de/emporiqa/action/', $service->actionsBaseUrl());
+        $this->baseUrl = 'https://shop.example/shop/index.php/';
+        $this->assertSame('https://shop.example/shop/index.php/rest/V1/emporiqa/action/', $service->actionsBaseUrl());
 
         $this->baseUrl = 'http://shop.example/';
         $this->assertSame('', $service->actionsBaseUrl());
@@ -120,7 +129,7 @@ class ConnectServiceTest extends TestCase
         $this->assertTrue($service->exchange('state', 'code', 'https://shop.example'));
 
         $this->assertSame('the-verifier', $sent['code_verifier']);
-        $this->assertSame('https://shop.example/emporiqa/action/', $sent['actions_base_url']);
+        $this->assertSame('https://shop.example/rest/V1/emporiqa/action/', $sent['actions_base_url']);
         $this->assertSame(['available' => true, 'live' => ['order_status']], $service->getRulesStatus());
         $this->assertCount(1, $this->deleted, 'the nonce row is gone once the exchange returned');
     }

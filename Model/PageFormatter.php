@@ -11,7 +11,6 @@ use Magento\Framework\App\Area;
 use Magento\Framework\App\State;
 use Magento\Framework\Exception\LocalizedException;
 use Magento\Store\Model\App\Emulation;
-use Magento\Store\Model\StoreManagerInterface;
 use Psr\Log\LoggerInterface;
 
 class PageFormatter
@@ -21,7 +20,6 @@ class PageFormatter
 
     public function __construct(
         private Config $config,
-        private StoreManagerInterface $storeManager,
         private PageRepositoryInterface $pageRepository,
         private Emulation $emulation,
         private FilterProvider $filterProvider,
@@ -87,11 +85,9 @@ class PageFormatter
                     $renderedContent = $this->renderAsStorefront((string) ($storePage->getContent() ?? ''));
                     $contents[$language] = $this->stripHtmlForText($renderedContent);
 
-                    $store = $this->storeManager->getStore($storeId);
-                    $baseUrl = rtrim($store->getBaseUrl(), '/');
-                    $identifier = $storePage->getIdentifier();
-                    $link = $this->storefrontUrl->guard(
-                        $baseUrl . '/' . ltrim($identifier, '/'),
+                    $link = $this->storefrontUrl->pageUrl(
+                        (int) $storeId,
+                        (string) $storePage->getIdentifier(),
                         ['page_id' => $pageId, 'store_id' => $storeId],
                     );
                     if ($link !== null) {

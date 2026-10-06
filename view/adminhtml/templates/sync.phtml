@@ -7,6 +7,7 @@
  */
 $testUrl = $block->getUrl('emporiqa/sync/testConnection');
 $syncUrl = $block->getUrl('emporiqa/sync/run');
+$storefrontCheckUrl = $block->getUrl('emporiqa/sync/storefrontCheck');
 $isConfigured = $block->isConfigured();
 $configUrl = $block->getConfigUrl();
 $storeViewSummary = $block->getStoreViewSummary();
@@ -156,6 +157,12 @@ $selectedBrand = $block->getSelectedBrandAttribute();
     </div>
     <?php endif; ?>
 
+    <div id="emporiqa-storefront-warning" class="emporiqa-warning-banner" style="display:none;"
+         data-url="<?= $escaper->escapeHtmlAttr($storefrontCheckUrl) ?>">
+        <strong><?= $escaper->escapeHtml(__('Check your storefront address.')) ?></strong>
+        <ul class="emporiqa-test-warnings"></ul>
+    </div>
+
     <div class="emporiqa-section">
         <h2><?= $escaper->escapeHtml(__('Sync Overview')) ?></h2>
         <div class="emporiqa-sync-overview">
@@ -273,7 +280,7 @@ require(['jquery'], function ($) {
     }
 
     function collectDryRunWarnings(data) {
-        var warnings = data.clock_warning ? [data.clock_warning] : [];
+        var warnings = (data.clock_warning ? [data.clock_warning] : []).concat(data.storefront_warnings || []);
         var events = (data.dry_run && data.dry_run.events) || [];
         for (var i = 0; i < events.length; i++) {
             var evWarnings = events[i].warnings || [];
@@ -525,6 +532,28 @@ require(['jquery'], function ($) {
             runPages();
         }
     });
+
+    // Storefront check (cached server side for a day): asked after the page
+    // has loaded, so a slow storefront never delays the dashboard.
+    var $storefrontWarning = $('#emporiqa-storefront-warning');
+    if ($storefrontWarning.length) {
+        $.ajax({
+            url: $storefrontWarning.data('url'),
+            type: 'POST',
+            data: { form_key: FORM_KEY },
+            dataType: 'json',
+            success: function (data) {
+                var warnings = (data && data.warnings) || [];
+                if (!warnings.length) {
+                    return;
+                }
+                $storefrontWarning.find('ul').html(warnings.map(function (w) {
+                    return '<li>' + esc(w) + '</li>';
+                }).join(''));
+                $storefrontWarning.show();
+            },
+        });
+    }
 
     // Pick up a sync that is still running (e.g. after a page reload).
     $.each(initialStatus || {}, function (entity, status) {

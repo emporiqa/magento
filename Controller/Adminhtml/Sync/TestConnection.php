@@ -6,6 +6,7 @@ namespace Emporiqa\ChatAssistant\Controller\Adminhtml\Sync;
 
 use Emporiqa\ChatAssistant\Model\ConnectService;
 use Emporiqa\ChatAssistant\Model\ProductFormatter;
+use Emporiqa\ChatAssistant\Model\StorefrontCheck;
 use Emporiqa\ChatAssistant\Model\WebhookClient;
 use Magento\Backend\App\Action;
 use Magento\Backend\App\Action\Context;
@@ -27,6 +28,7 @@ class TestConnection extends Action implements HttpPostActionInterface
         private ProductCollectionFactory $productCollectionFactory,
         private JsonFactory $jsonFactory,
         private ConnectService $connectService,
+        private StorefrontCheck $storefrontCheck,
     ) {
         parent::__construct($context);
     }
@@ -60,6 +62,11 @@ class TestConnection extends Action implements HttpPostActionInterface
         $clockWarning = WebhookClient::clockWarning($result['clock_skew'] ?? null);
         if ($clockWarning !== null) {
             $result['clock_warning'] = $clockWarning;
+        }
+        try {
+            $result['storefront_warnings'] = $this->storefrontCheck->warnings($this->storefrontCheck->run());
+        } catch (\Throwable $e) {
+            $result['storefront_warnings'] = [];
         }
         $result['product_used'] = [
             'id' => (int) $product->getId(),

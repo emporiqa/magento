@@ -28,11 +28,6 @@
                     <config_path>emporiqa/sync/brand_attribute</config_path>
                     <comment><![CDATA[<strong>Important.</strong> Pick the product attribute that holds the brand / manufacturer for your catalog. The chat assistant uses this to recommend by brand ("a Bosch dishwasher with steam"). Leave empty only if your catalog truly has no brand concept.]]></comment>
                 </field>
-                <field id="order_tracking_url" translate="label comment" type="text" sortOrder="50" showInDefault="1" showInWebsite="0" showInStore="0">
-                    <label>Order Tracking URL</label>
-                    <frontend_model>Emporiqa\ChatAssistant\Block\Adminhtml\System\Config\OrderTrackingUrl</frontend_model>
-                    <comment><![CDATA[Copy this URL into your <a href="https://emporiqa.com/platform/store-settings/?tab=integration#order-tracking" target="_blank">Emporiqa dashboard under Settings &rarr; Integration &rarr; Order tracking</a>.]]></comment>
-                </field>
             </group>
             <group id="rules" translate="label comment" type="text" sortOrder="15" showInDefault="1" showInWebsite="0" showInStore="0">
                 <label>Ready-made rules</label>
@@ -58,6 +53,14 @@
                     <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
                     <frontend_model>Emporiqa\ChatAssistant\Block\Adminhtml\System\Config\NoAutocomplete</frontend_model>
                     <comment><![CDATA[Your connection secret for HMAC signing. Find it in your <a href="https://emporiqa.com/platform/store-settings/?tab=integration#integration-overview" target="_blank">Emporiqa dashboard under Settings &rarr; Integration</a>.]]></comment>
+                </field>
+            </group>
+            <group id="storefront" translate="label" type="text" sortOrder="30" showInDefault="1" showInWebsite="1" showInStore="1">
+                <label>Storefront address</label>
+                <field id="base_url" translate="label comment" type="text" sortOrder="10" showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label>Storefront base URL</label>
+                    <backend_model>Emporiqa\ChatAssistant\Model\Config\Backend\StorefrontBaseUrl</backend_model>
+                    <comment><![CDATA[Leave empty when Magento shows your storefront. Fill in only when shoppers browse a storefront that Magento does not render (a separate frontend on another address, for example https://www.example.com). The chat then links products and CMS pages to this address with Magento's own path (URL key and suffix), so your storefront must open products at those paths. Images stay on Magento. After changing it, run Sync Products and Sync Pages on Emporiqa &gt; Dashboard. Magento does not add the chat widget to such a storefront: add it with the <a href="https://emporiqa.com/docs/widget-embedding/" target="_blank" rel="noopener">embed code</a>.]]></comment>
                 </field>
             </group>
             <group id="advanced" translate="label" type="text" sortOrder="40" showInDefault="1" showInWebsite="0" showInStore="0">

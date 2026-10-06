@@ -895,7 +895,13 @@ class ProductFormatterTest extends TestCase
         $frontName = $this->createMock(FrontNameResolver::class);
         $frontName->method('getFrontName')->willReturn('admin_3k05m86');
 
-        return new StorefrontUrl($productUrl, $frontName, $logger ?? $this->logger);
+        return new StorefrontUrl(
+            $productUrl,
+            $frontName,
+            $logger ?? $this->logger,
+            $this->createMock(\Magento\Framework\App\Config\ScopeConfigInterface::class),
+            $this->createMock(\Magento\Store\Model\StoreManagerInterface::class),
+        );
     }
 
     /**

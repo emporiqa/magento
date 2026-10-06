@@ -6,6 +6,7 @@ namespace Emporiqa\ChatAssistant\Test\Unit\Model;
 
 use Emporiqa\ChatAssistant\Model\CartManagement;
 use Emporiqa\ChatAssistant\Model\StorefrontProducts;
+use Emporiqa\ChatAssistant\Model\StorefrontUrl;
 use Magento\Catalog\Api\ProductRepositoryInterface;
 use Magento\Catalog\Model\Product;
 use Magento\Catalog\Model\Product\Attribute\Source\Status;
@@ -49,6 +50,9 @@ class CartManagementTest extends TestCase
     private array $parents = [];
     /** @var array<int, array{0: Product, 1: DataObject}> */
     private array $added = [];
+    /** @var array<int, \Magento\Quote\Model\Quote\Item> */
+    private array $items = [];
+    private StorefrontUrl&MockObject $storefrontUrl;
 
     protected function setUp(): void
     {
@@ -56,7 +60,7 @@ class CartManagementTest extends TestCase
 
         $this->quote = $this->createMock(Quote::class);
         $this->quote->method('getStoreId')->willReturn(1);
-        $this->quote->method('getAllVisibleItems')->willReturn([]);
+        $this->quote->method('getAllVisibleItems')->willReturnCallback(fn () => $this->items);
         $this->quote->method('addProduct')->willReturnCallback(function ($product, $request) {
             $this->added[] = [$product, $request];
             return $this->createMock(\Magento\Quote\Model\Quote\Item::class);
@@ -90,6 +94,7 @@ class CartManagementTest extends TestCase
             $this->createMock(LoggerInterface::class),
             $configurableResource,
             new StorefrontProducts($products, $storeManager),
+            $this->storefrontUrl = $this->createMock(StorefrontUrl::class),
         );
     }
 
@@ -272,5 +277,32 @@ class CartManagementTest extends TestCase
 
         $this->assertFalse($result['success']);
         $this->assertSame('Unsupported content type', $result['error']);
+    }
+
+    /**
+     * The cart's product link is the storefront link the sync sends (no
+     * admin URL, the Storefront base URL when one is set), not the product's
+     * own getProductUrl(), which follows the area of the request.
+     */
+    public function testCartProductLinkIsTheStorefrontLink(): void
+    {
+        $product = $this->createMock(Product::class);
+        $product->method('getProductUrl')->willReturn('https://m2.shop.test/admin_x/catalog/product/view/id/7/');
+        $this->storefrontUrl->expects($this->once())->method('productUrl')->with($product)
+            ->willReturn('https://www.shop.test/blue-chair');
+        $item = $this->getMockBuilder(\Magento\Quote\Model\Quote\Item::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['getProduct', 'getChildren', 'getPrice', 'getQty', 'getName'])
+            ->addMethods(['getProductId'])
+            ->getMock();
+        $item->method('getProduct')->willReturn($product);
+        $item->method('getProductId')->willReturn(7);
+        $item->method('getQty')->willReturn(1);
+        $item->method('getName')->willReturn('Emporiqa test chair');
+        $this->items = [$item];
+
+        $cart = $this->cartManagement->getCart()['cart'];
+
+        $this->assertSame('https://www.shop.test/blue-chair', $cart['items'][0]['product_url']);
     }
 }

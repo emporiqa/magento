@@ -7,6 +7,7 @@ namespace Emporiqa\ChatAssistant\Console\Command;
 use Emporiqa\ChatAssistant\Model\Config;
 use Emporiqa\ChatAssistant\Model\ConnectService;
 use Emporiqa\ChatAssistant\Model\ProductFormatter;
+use Emporiqa\ChatAssistant\Model\StorefrontCheck;
 use Emporiqa\ChatAssistant\Model\WebhookClient;
 use Magento\Catalog\Model\Product\Attribute\Source\Status;
 use Magento\Catalog\Model\Product\Visibility;
@@ -24,6 +25,7 @@ class TestConnectionCommand extends Command
      * start: after an upgrade from 1.3.x the interceptor generated for the
      * old five-argument constructor is still there, and a required sixth
      * argument made the first `setup:upgrade` fail before it could clean it.
+     * $storefrontCheck (1.4.1) is optional for the same reason.
      */
     public function __construct(
         private Config $config,
@@ -32,6 +34,7 @@ class TestConnectionCommand extends Command
         private ProductCollectionFactory $productCollectionFactory,
         private State $state,
         private ?ConnectService $connectService = null,
+        private ?StorefrontCheck $storefrontCheck = null,
     ) {
         parent::__construct();
     }
@@ -136,6 +139,13 @@ class TestConnectionCommand extends Command
                 foreach ($event['warnings'] as $warning) {
                     $output->writeln(sprintf('  <comment>Warning: %s</comment>', $warning));
                 }
+            }
+        }
+
+        if ($this->storefrontCheck !== null) {
+            foreach ($this->storefrontCheck->warnings($this->storefrontCheck->run()) as $warning) {
+                $output->writeln('');
+                $output->writeln('<comment>Warning: ' . $warning . '</comment>');
             }
         }
 

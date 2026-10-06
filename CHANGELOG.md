@@ -2,6 +2,27 @@
 
 All notable changes to the Emporiqa Magento 2 module will be documented in this file.
 
+## [1.4.1] - Unreleased
+
+### Added
+- **Storefront base URL**, per store view (Stores > Configuration > Emporiqa > Chat Assistant > Storefront address), for a storefront Magento does not render (a separate frontend on another address). Product and CMS page links in the chat, and the cart's product links, take this address instead of Magento's, with Magento's path kept (URL key, suffix, category path); image links stay on Magento. A product without a URL rewrite gets no link there, since `catalog/product/view/id/…` exists only on Magento's own storefront. Empty by default, which changes nothing.
+- **Storefront check.** Test Connection (Sync Dashboard and `bin/magento emporiqa:test-connection`) opens one product link per enabled store view (at most three) and the module's `/rest/V1/emporiqa/action/verify`, and warns when they answer 404: product links that would not open (pointing to the Storefront base URL and the widget embed code), or an Order status rule Emporiqa cannot reach. The Sync Dashboard shows the same warning after it has loaded, from a check cached for a day and cleared by changing a Storefront base URL. Nothing is checked on a shopper's request.
+- **Order status, customer prices and verify answer on Magento's REST API**: `POST /rest/V1/emporiqa/action/{orderstatus,customerprices,verify}`, with the same signed requests and answers as the storefront routes. They work where Magento's storefront is switched off (a headless shop), as long as `/rest/` is public. The module answers them itself, so the body and `X-Emporiqa-Response-Signature` leave exactly as signed (Magento's REST output would re-encode them). The **Order status address** on the configuration page, and the address sent at connect, is now `<secure link address>/rest/V1/emporiqa/action/` (no store code). The storefront routes keep answering for stores whose rule uses them; reconnect to move to the REST address.
+- **Order status answers with the whole order**: order number, customer name, currency, items (name, SKU, quantity, unit and row price, chosen options), totals (subtotal, shipping, tax, discount, total), payment method and status, shipping method, and the shipping and billing address, as numbers in the order's currency with or without tax as the store view's sales display shows them. Never the email or an internal id. The `emporiqa_order_status_data` event now runs after these are filled; put your own fields under `extra` (README, "Order status rule").
+
+### Removed
+- **The older order tracking endpoint** (`POST /rest/V1/emporiqa/order/tracking`) and its Order Tracking URL field. Use the ready-made **Order status** rule (Ready-made rules on the configuration page). `setup:upgrade` deletes the old setting.
+
+### Fixed
+- The cart's product links are built like the synced product links, so they can no longer be an admin URL (the same fix 1.4.0 made for synced links).
+
+### Upgrade notes
+- Run `bin/magento setup:upgrade` (and `setup:di:compile` in production mode). If Emporiqa still has the old Order tracking API URL saved, remove it under Settings > Integration > For your developer; the address no longer answers. Clicking Connect again does both: it moves the Order status rule to the REST address and removes the old URL.
+- If a firewall or proxy only lets certain `/rest/` paths through, allow `/rest/V1/emporiqa/action/`.
+
+### Known issues
+- On a storefront Magento does not render, every shopper is a guest to the chat: the signed-in customer token comes from this module's script on Magento's pages, so Order status asks for the order's email there and customer prices are not used.
+
 ## [1.4.0] - 2026-10-05
 
 ### In short

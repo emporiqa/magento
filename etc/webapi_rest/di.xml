@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="urn:magento:framework:ObjectManager/etc/di.xsd">
+    <!-- The ready-made rule actions over REST: answered first, untouched, so
+         their signed bodies and signature headers leave byte for byte. -->
+    <type name="Magento\Webapi\Controller\Rest\RequestProcessorPool">
+        <arguments>
+            <argument name="requestProcessors" xsi:type="array">
+                <item name="emporiqaActions" xsi:type="object" sortOrder="10">Emporiqa\ChatAssistant\Model\Actions\RestRequestProcessor</item>
+            </argument>
+        </arguments>
+    </type>
+</config>

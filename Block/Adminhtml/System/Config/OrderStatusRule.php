@@ -61,12 +61,6 @@ class OrderStatusRule extends Field
                 'Answers "Where is my order?" from your Magento orders. A shopper signed in to your store only gives the order number; a guest also gives the email used for the order. On and Not added show what Emporiqa said at your last connect or Test Connection (Emporiqa > Dashboard); run it again after changing the rule.'
             )) . '</span></p>';
 
-        if ($live) {
-            $html .= '<p class="message message-notice" style="margin-top: 12px;">' . $escaper->escapeHtml((string) __(
-                'The Order status rule is on, so the Order Tracking URL above is no longer needed. Remove it in your Emporiqa dashboard (Settings > Integration > For your developer > Order tracking API URL).'
-            )) . '</p>';
-        }
-
         $btn = $escaper->escapeJs($btnId);
         $input = $escaper->escapeJs($elementId);
         $copied = $escaper->escapeJs((string) __('Copied!'));

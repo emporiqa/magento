@@ -13,6 +13,7 @@ use Magento\Cms\Api\Data\PageInterface;
 use Magento\Cms\Api\PageRepositoryInterface;
 use Magento\Cms\Model\Template\Filter;
 use Magento\Cms\Model\Template\FilterProvider;
+use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Store\Model\App\Emulation;
 use Magento\Store\Model\Store;
 use Magento\Store\Model\StoreManagerInterface;
@@ -50,13 +51,12 @@ class PageFormatterTest extends TestCase
 
         $this->formatter = new PageFormatter(
             $this->config,
-            $storeManager,
             $this->pageRepository,
             $emulation,
             $filterProvider,
             $logger,
             $this->frontendState(),
-            $this->storefrontUrl(),
+            $this->storefrontUrl($storeManager),
         );
     }
 
@@ -167,13 +167,12 @@ class PageFormatterTest extends TestCase
 
         $formatter = new PageFormatter(
             $config,
-            $storeManager,
             $this->pageRepository,
             $this->createMock(Emulation::class),
             $filterProvider,
             $this->createMock(LoggerInterface::class),
             $this->frontendState(),
-            $this->storefrontUrl(),
+            $this->storefrontUrl($storeManager),
         );
 
         $data = $formatter->format($page)[0]['data'];
@@ -181,15 +180,64 @@ class PageFormatterTest extends TestCase
         $this->assertSame('{}', json_encode($data['links']['']));
     }
 
-    private function storefrontUrl(): StorefrontUrl
+    /**
+     * A store view whose storefront Magento does not render gets its page
+     * links on the Storefront base URL, with the page identifier as the path.
+     * Another store view without one keeps Magento's own base.
+     */
+    public function testPageLinkUsesTheStorefrontBaseUrlOfItsStoreView(): void
+    {
+        $config = $this->createMock(Config::class);
+        $config->method('getEnabledStoreViewIds')->willReturn([1, 2]);
+        $config->method('getLanguageCode')->willReturnCallback(fn ($id) => $id === 1 ? 'en-us' : 'de-de');
+        $config->method('getChannel')->willReturn('');
+        $store = $this->createMock(Store::class);
+        $store->method('getBaseUrl')->willReturn('https://m2.shop.test/');
+        $storeManager = $this->createMock(StoreManagerInterface::class);
+        $storeManager->method('getStore')->willReturn($store);
+        $filter = $this->createMock(Filter::class);
+        $filter->method('filter')->willReturnArgument(0);
+        $filterProvider = $this->createMock(FilterProvider::class);
+        $filterProvider->method('getPageFilter')->willReturn($filter);
+        $page = $this->createPageMock(15, 'About Us', 'about-us', '<p>Hi</p>', [0]);
+        $this->pageRepository->method('getById')->willReturn($page);
+
+        $formatter = new PageFormatter(
+            $config,
+            $this->pageRepository,
+            $this->createMock(Emulation::class),
+            $filterProvider,
+            $this->createMock(LoggerInterface::class),
+            $this->frontendState(),
+            $this->storefrontUrl($storeManager, [1 => 'https://www.shop.test']),
+        );
+
+        $links = $formatter->format($page)[0]['data']['links'][''];
+
+        $this->assertSame('https://www.shop.test/about-us', $links['en-us']);
+        $this->assertSame('https://m2.shop.test/about-us', $links['de-de']);
+    }
+
+    /**
+     * @param array<int, string> $storefrontBases Storefront base URL per store view id
+     */
+    private function storefrontUrl(StoreManagerInterface $storeManager, array $storefrontBases = []): StorefrontUrl
     {
         $frontName = $this->createMock(FrontNameResolver::class);
         $frontName->method('getFrontName')->willReturn('admin_3k05m86');
+        $scopeConfig = $this->createMock(ScopeConfigInterface::class);
+        $scopeConfig->method('getValue')->willReturnCallback(
+            fn ($path, $scope = null, $storeId = null) => $path === StorefrontUrl::XML_PATH_STOREFRONT_BASE_URL
+                ? ($storefrontBases[(int) $storeId] ?? null)
+                : null
+        );
 
         return new StorefrontUrl(
             $this->createMock(ProductUrl::class),
             $frontName,
             $this->createMock(LoggerInterface::class),
+            $scopeConfig,
+            $storeManager,
         );
     }
 

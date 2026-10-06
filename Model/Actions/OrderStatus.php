@@ -30,6 +30,7 @@ class OrderStatus
         private OrderCollectionFactory $orderCollectionFactory,
         private ShippingHelper $shippingHelper,
         private EventManager $eventManager,
+        private OrderDetails $orderDetails,
     ) {}
 
     public static function field(array $payload, string $name): string
@@ -75,7 +76,13 @@ class OrderStatus
             return ['status' => 'not_found'];
         }
 
-        $transport = new DataObject(['data' => $this->buildData($order)]);
+        // Filled first, so an observer can change any key and add its own
+        // fields under `extra` (README, "Order status rule"):
+        //   $data = $observer->getTransport()->getData('data');
+        //   $data['extra']['gift_wrap'] = (bool) $observer->getOrder()->getGiftMessageId();
+        //   $observer->getTransport()->setData('data', $data);
+        // Emporiqa keeps `extra` to 30 keys, 3 levels deep and 500 characters per string.
+        $transport = new DataObject(['data' => $this->buildData($order) + $this->orderDetails->build($order)]);
         $this->eventManager->dispatch('emporiqa_order_status_data', ['order' => $order, 'transport' => $transport]);
         $data = $transport->getData('data');
 
@@ -130,7 +137,8 @@ class OrderStatus
     }
 
     /**
-     * `data` per the catalog schema: status_code, status_label, placed_at, tracking.
+     * `data` per the catalog schema: status_code, status_label, placed_at,
+     * tracking. OrderDetails adds the order's contents.
      *
      * @return array<string, mixed>
      */

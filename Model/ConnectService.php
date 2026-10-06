@@ -246,9 +246,14 @@ class ConnectService
     }
 
     /**
-     * Base for ready-made rule endpoints (Emporiqa appends `orderstatus` or
-     * `verify`), from the default store view's secure link base, so a store
-     * code in the URL or an index.php without rewrites come out right.
+     * Base for ready-made rule endpoints (Emporiqa appends `orderstatus`,
+     * `customerprices` or `verify`): the REST routes (etc/webapi.xml) on the
+     * default store view's secure link base without a store code (an
+     * index.php without rewrites kept). REST answers where Magento's
+     * storefront is switched off, and the actions read no current store, so
+     * no store code is needed. 1.4.0 sent the storefront base
+     * (`<link base>/emporiqa/action/`), whose controllers still answer for
+     * stores that connected with it.
      *
      * @return string '' when Magento cannot build an https URL for the store
      */
@@ -256,7 +261,7 @@ class ConnectService
     {
         try {
             $store = $this->storeManager->getDefaultStoreView() ?? $this->storeManager->getStore();
-            $base = (string) $store->getBaseUrl(UrlInterface::URL_TYPE_LINK, true);
+            $base = (string) $store->getBaseUrl(UrlInterface::URL_TYPE_DIRECT_LINK, true);
         } catch (\Throwable $e) {
             return '';
         }
@@ -264,7 +269,7 @@ class ConnectService
             return '';
         }
 
-        return rtrim($base, '/') . '/emporiqa/action/';
+        return rtrim($base, '/') . '/rest/V1/emporiqa/action/';
     }
 
     /**

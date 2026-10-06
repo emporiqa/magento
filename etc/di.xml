@@ -5,8 +5,8 @@
     <!-- Interface preferences -->
     <preference for="Emporiqa\ChatAssistant\Api\CartManagementInterface"
                 type="Emporiqa\ChatAssistant\Model\CartManagement"/>
-    <preference for="Emporiqa\ChatAssistant\Api\OrderTrackingInterface"
-                type="Emporiqa\ChatAssistant\Model\OrderTracking"/>
+    <preference for="Emporiqa\ChatAssistant\Api\ActionsInterface"
+                type="Emporiqa\ChatAssistant\Model\Actions\RestActions"/>
     <!-- WebhookClient logger -->
     <type name="Emporiqa\ChatAssistant\Model\WebhookClient">
         <arguments>
@@ -116,6 +116,7 @@
             <argument name="productCollectionFactory" xsi:type="object">Magento\Catalog\Model\ResourceModel\Product\CollectionFactory\Proxy</argument>
             <argument name="state" xsi:type="object">Magento\Framework\App\State\Proxy</argument>
             <argument name="connectService" xsi:type="object">Emporiqa\ChatAssistant\Model\ConnectService\Proxy</argument>
+            <argument name="storefrontCheck" xsi:type="object">Emporiqa\ChatAssistant\Model\StorefrontCheck\Proxy</argument>
         </arguments>
     </type>
 

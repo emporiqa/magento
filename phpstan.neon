@@ -25,8 +25,7 @@ parameters:
         - '#Parameter \#2 \$condition of method Magento\\Catalog\\Model\\ResourceModel\\Product\\Collection::addAttributeToFilter\(\) expects array\|null, int given#'
         # Magento HTTP request methods available on concrete implementation
         - '#Call to an undefined method Magento\\Framework\\App\\RequestInterface::(getContent|getHeader)\(\)#'
-        # Magento Order/Page interface magic methods
-        - '#Call to an undefined method Magento\\Sales\\Api\\Data\\OrderInterface::getAllVisibleItems\(\)#'
+        # Magento Page interface magic methods
         - '#Call to an undefined method Magento\\Cms\\Api\\Data\\PageInterface::getStoreId\(\)#'
         # Magento Store interface methods available on concrete Store model
         - '#Call to an undefined method Magento\\Store\\Api\\Data\\StoreInterface::(getCurrentCurrencyCode|getAvailableCurrencyCodes|getBaseCurrencyCode|getBaseCurrency|getWebsite)\(\)#'

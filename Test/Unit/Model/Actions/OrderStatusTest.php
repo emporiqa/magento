@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Emporiqa\ChatAssistant\Test\Unit\Model\Actions;
 
+use Emporiqa\ChatAssistant\Model\Actions\OrderDetails;
 use Emporiqa\ChatAssistant\Model\Actions\OrderStatus;
 use Emporiqa\ChatAssistant\Model\Config;
 use Magento\Framework\Event\ManagerInterface;
@@ -28,6 +29,8 @@ class OrderStatusTest extends TestCase
     private CollectionFactory&MockObject $collectionFactory;
     /** @var array<int, array{0: string, 1: mixed}> */
     private array $filters = [];
+    private ManagerInterface&MockObject $events;
+    private OrderDetails&MockObject $details;
 
     protected function setUp(): void
     {
@@ -44,11 +47,14 @@ class OrderStatusTest extends TestCase
         $shipping = $this->createMock(ShippingHelper::class);
         $shipping->method('getTrackingPopupUrlBySalesModel')->willReturn('https://shop.example/shipping/tracking/popup?hash=x');
 
+        $this->events = $this->createMock(ManagerInterface::class);
+        $this->details = $this->createMock(OrderDetails::class);
         $this->orderStatus = new OrderStatus(
             $this->config,
             $this->collectionFactory,
             $shipping,
-            $this->createMock(ManagerInterface::class),
+            $this->events,
+            $this->details,
         );
     }
 
@@ -144,6 +150,34 @@ class OrderStatusTest extends TestCase
         ], $answer['data']);
     }
 
+    /**
+     * The order details go in before the merchant event, so an observer sees
+     * them, can change one and can add its own fields under `extra`.
+     */
+    public function testDetailsAreFilledBeforeTheEventWhichCanAddExtra(): void
+    {
+        $this->givenOrders($this->order());
+        $this->details->method('build')->willReturn(['order_number' => '000001042', 'currency' => 'EUR']);
+        $seen = null;
+        $this->events->expects($this->once())->method('dispatch')->with(
+            'emporiqa_order_status_data',
+            $this->callback(function (array $args) use (&$seen) {
+                $seen = $args['transport']->getData('data');
+                $data = $seen;
+                $data['extra'] = ['gift_wrap' => true, 'warehouse' => 'Emporiqa test north'];
+                $args['transport']->setData('data', $data);
+                return $args['order'] instanceof Order;
+            })
+        );
+
+        $answer = $this->orderStatus->handle(self::request(['order_number' => '1042', 'email' => 'jane@example.com']));
+
+        $this->assertSame('000001042', $seen['order_number']);
+        $this->assertSame('processing', $seen['status_code']);
+        $this->assertSame('EUR', $answer['data']['currency']);
+        $this->assertSame(['gift_wrap' => true, 'warehouse' => 'Emporiqa test north'], $answer['data']['extra']);
+    }
+
     public function testWrongEmailIsNotFound(): void
     {
         $this->givenOrders($this->order());
@@ -201,6 +235,7 @@ class OrderStatusTest extends TestCase
             $this->collectionFactory,
             $this->createMock(ShippingHelper::class),
             $this->createMock(ManagerInterface::class),
+            $this->details,
         );
 
         $this->assertSame(

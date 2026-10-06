@@ -26,6 +26,7 @@ class CartManagement implements CartManagementInterface
         private LoggerInterface $logger,
         private ConfigurableTypeResource $configurableTypeResource,
         private StorefrontProducts $storefrontProducts,
+        private StorefrontUrl $storefrontUrl,
     ) {}
 
     public function getCart(): array
@@ -351,7 +352,7 @@ class CartManagement implements CartManagementInterface
                 'quantity' => $qty,
                 'unit_price' => (float) $quoteItem->getPrice(),
                 'image_url' => $imageUrl,
-                'product_url' => $product ? $product->getProductUrl() : null,
+                'product_url' => $product ? $this->storefrontUrl->productUrl($product) : null,
             ];
 
             $itemCount += $qty;
