@@ -2,7 +2,7 @@
 
 All notable changes to the Emporiqa Magento 2 module will be documented in this file.
 
-## [1.4.1] - Unreleased
+## [1.4.1] - 2026-10-06
 
 ### Added
 - **Storefront base URL**, per store view (Stores > Configuration > Emporiqa > Chat Assistant > Storefront address), for a storefront Magento does not render (a separate frontend on another address). Product and CMS page links in the chat, and the cart's product links, take this address instead of Magento's, with Magento's path kept (URL key, suffix, category path); image links stay on Magento. A product without a URL rewrite gets no link there, since `catalog/product/view/id/…` exists only on Magento's own storefront. Empty by default, which changes nothing.
