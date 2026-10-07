@@ -252,9 +252,13 @@ class EventBuilder
             }
 
             try {
-                $formatted = $page->isActive()
-                    ? $this->formatPage($page, $created)
-                    : $this->pageFormatter->formatForDeletion($page);
+                $formatted = $page->isActive() ? $this->formatPage($page, $created) : [];
+                // Inactive, or left out of every enabled store view (a 404 or
+                // "Enable Cookies" page, no text, no synced store view):
+                // removed from Emporiqa in case an earlier version sent it.
+                if (empty($formatted)) {
+                    $formatted = $this->pageFormatter->formatForDeletion($page);
+                }
                 array_push($events, ...$formatted);
             } catch (\Throwable $e) {
                 $failed['page-' . $id] = $e->getMessage();

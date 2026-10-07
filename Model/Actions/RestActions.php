@@ -29,6 +29,11 @@ class RestActions implements ActionsInterface
         throw $this->unavailable();
     }
 
+    public function customerInfo(): string
+    {
+        throw $this->unavailable();
+    }
+
     private function unavailable(): WebapiException
     {
         return new WebapiException(__('Service unavailable.'), 0, WebapiException::HTTP_INTERNAL_ERROR);

@@ -3,7 +3,7 @@
     "description": "Integrates Magento 2 with Emporiqa, an AI chatbot that works as an online salesperson on your storefront. Provides product and page sync, in-chat cart operations, order status lookups, and a multilingual chat widget.",
     "type": "magento2-module",
     "license": "MIT",
-    "version": "1.4.1",
+    "version": "1.4.2",
     "keywords": [
         "magento2",
         "chat",

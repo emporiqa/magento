@@ -128,6 +128,36 @@ class Config
         }
     }
 
+    /**
+     * Whether a CMS page is this store view's "404 Not Found" or "Enable
+     * Cookies" page (Stores > Configuration > General > Web > Default
+     * Pages). Those are shown by Magento for a missing page or disabled
+     * cookies, not content a shopper asks about. The setting holds the page
+     * identifier, or "identifier|page_id" when identifiers repeat, or an id.
+     */
+    public function isSystemPage(int $storeId, int $pageId, string $identifier): bool
+    {
+        foreach (['web/default/cms_no_route', 'web/default/cms_no_cookies'] as $path) {
+            $value = trim((string) $this->scopeConfig->getValue(
+                $path,
+                \Magento\Store\Model\ScopeInterface::SCOPE_STORE,
+                $storeId
+            ));
+            if ($value === '') {
+                continue;
+            }
+            $delimiter = strrpos($value, '|');
+            if ($delimiter !== false) {
+                $value = substr($value, $delimiter + 1);
+            }
+            if (ctype_digit($value) ? (int) $value === $pageId : $value === $identifier) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public function getWidgetBaseUrl(): string
     {
         $host = parse_url($this->getWebhookUrl(), PHP_URL_HOST) ?: 'emporiqa.com';

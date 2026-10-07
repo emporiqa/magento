@@ -30,6 +30,9 @@ class ProductFormatter
     private const AVAILABILITY_OUT_OF_STOCK = 'out_of_stock';
     private const AVAILABILITY_BACKORDER = 'backorder';
 
+    /** Product types whose stock lives in their children (bundle, grouped). */
+    public const COMPOSITE_TYPES = ['bundle', 'grouped'];
+
     // Magento\Tax\Model\Config paths and display types, spelled out so the
     // module does not depend on Magento_Tax's class.
     private const XML_PATH_PRICE_INCLUDES_TAX = 'tax/calculation/price_includes_tax';
@@ -1426,6 +1429,10 @@ class ProductFormatter
 
     private function getStockInfo(Product $product): array
     {
+        if (in_array($product->getTypeId(), self::COMPOSITE_TYPES, true)) {
+            return $this->getCompositeStockInfo($product);
+        }
+
         // Try MSI first
         if ($this->salableQtyService !== null) {
             try {
@@ -1518,6 +1525,35 @@ class ProductFormatter
                 'quantity' => null,
             ];
         }
+    }
+
+    /**
+     * A bundle or grouped product has no quantity of its own: MSI keeps no
+     * salable quantity for it, and its legacy stock item holds qty 0 with
+     * managed stock, which read as plain out of stock while the storefront
+     * sells it. Availability is what the storefront uses, isSalable(): the
+     * product's stock status (Magento's stock indexer derives it from the
+     * children, with or without MSI) and, for a bundle, its required options.
+     * The quantity is unknown, so null.
+     *
+     * @return array{status: string, quantity: null}
+     */
+    private function getCompositeStockInfo(Product $product): array
+    {
+        try {
+            $salable = $product->hasData('is_salable')
+                ? $product->isSalable()
+                // Loaded without its stock status (not through the repository):
+                // read the indexed status rather than assume it is in stock.
+                : (bool) $this->stockRegistry->getProductStockStatus((int) $product->getId()) && $product->isSalable();
+        } catch (\Throwable $e) {
+            $salable = false;
+        }
+
+        return [
+            'status' => $salable ? self::AVAILABILITY_AVAILABLE : self::AVAILABILITY_OUT_OF_STOCK,
+            'quantity' => null,
+        ];
     }
 
     /**

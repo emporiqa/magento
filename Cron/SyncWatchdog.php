@@ -6,6 +6,7 @@ namespace Emporiqa\ChatAssistant\Cron;
 
 use Emporiqa\ChatAssistant\Model\Actions\RequestGuard;
 use Emporiqa\ChatAssistant\Model\Sync\RunWatchdog;
+use Emporiqa\ChatAssistant\Model\Sync\StaleMessageRecovery;
 use Emporiqa\ChatAssistant\Model\Sync\SyncMessage;
 use Psr\Log\LoggerInterface;
 
@@ -15,6 +16,7 @@ class SyncWatchdog
         private RunWatchdog $watchdog,
         private RequestGuard $requestGuard,
         private LoggerInterface $logger,
+        private StaleMessageRecovery $staleMessages,
     ) {}
 
     public function execute(): void
@@ -28,6 +30,12 @@ class SyncWatchdog
                     'error' => $e->getMessage(),
                 ]);
             }
+        }
+
+        try {
+            $this->staleMessages->recover();
+        } catch (\Throwable $e) {
+            $this->logger->error('Emporiqa: re-queuing stuck sync messages failed', ['error' => $e->getMessage()]);
         }
 
         try {

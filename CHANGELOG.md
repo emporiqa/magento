@@ -2,6 +2,23 @@
 
 All notable changes to the Emporiqa Magento 2 module will be documented in this file.
 
+## [1.4.2] - 2026-10-07
+
+### Added
+- **`customer_info` action**, `POST /rest/V1/emporiqa/action/customerinfo` (and `/emporiqa/action/customerinfo` on the storefront), signed, replayed and answered like customer prices, so Emporiqa can answer a signed-in shopper's "Where is my order?" with their newest order and hand a conversation to your team with their name and email. It answers the customer account's name and email (never an order's) and up to 10 of the account's own orders in the enabled store views, newest first: order number, date, status (the Order status codes and your store's wording), total and currency. Guest orders placed with the same email are never included. Limited per customer (30 per 10 minutes) and per store (600), apart from customer prices. A new `emporiqa_customer_info_data` event can change or remove any key and add `extra` (README, "Customer info action").
+
+### Fixed
+- **Bundle and grouped products were sent as out of stock with stock 0** while the storefront showed them in stock and sold them. Magento keeps no quantity of their own (MSI has no salable quantity for them, and their stock item holds 0 with managed stock). Their availability now follows what the storefront sells (`isSalable()`, which reads their children's stock and a bundle's required options), with stock `null`. A child's stock change (admin, REST, MSI source items, orders) now also re-sends its bundle and grouped products, once Magento has updated their stock status. Run a full product sync after upgrading to replace what was sent.
+- **The 404 and "Enable Cookies" CMS pages, and pages without text, were synced**, so the chat could quote "404 Not Found" or the cookie notice. The pages set as each store view's 404 and "Enable Cookies" page (Stores > Configuration > General > Web > Default Pages) and pages with no text are no longer sent. A full page sync removes ones already in Emporiqa; saving such a page removes it too.
+- **A product or page change could reach Emporiqa a day late** when the queue consumer processing it died (killed, out of memory, a deploy): Magento leaves such a message "in progress" and retries it only after 24 hours by default. The 5-minute watchdog cron now queues a fresh copy of a stuck `emporiqa.sync.live` or `emporiqa.stock.sync` message after 30 minutes, once per message, and gives up on one that stops its consumer six times. The pre-built events of `emporiqa.webhook.send` are still left to Magento's own retry (README, "Keeping your catalog in sync").
+- **`bin/magento module:uninstall --remove-data` never removed the module's data**: Magento only runs a module's cleanup when the module has an entry in `setup_module`, which it never had. `etc/module.xml` now declares `setup_version` (a fixed 1.0.0, not the module version, so a downgrade cannot fail on it), and the cleanup also drops the module's three tables.
+- **Test Connection on a shop without products said "No enabled, visible products found to test with."**, which read like a failed connection. It now tests the connection anyway (a dry run Emporiqa only validates) and, when it works, shows Connected with a note that the product data is checked once a product exists.
+
+### Upgrade notes
+- Run `bin/magento setup:upgrade`, then `bin/magento setup:di:compile` (production mode, or wherever `generated/metadata` exists: several classes take new constructor arguments, and an uncompiled upgrade breaks the storefront until the compile runs), then `bin/magento cache:flush`.
+- Run a full product sync (Emporiqa > Dashboard > Sync Products) for bundle and grouped stock, and a full page sync to remove the 404 and cookie pages.
+- Emporiqa calls `customer_info` only from a module that reports 1.4.2 or later; nothing to set up.
+
 ## [1.4.1] - 2026-10-06
 
 ### Added

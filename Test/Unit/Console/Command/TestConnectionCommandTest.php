@@ -44,17 +44,53 @@ class TestConnectionCommandTest extends TestCase
         $this->assertSame(Command::SUCCESS, (new CommandTester($command))->execute([]));
     }
 
+    public function testAnEmptyShopStillTestsTheConnection(): void
+    {
+        $arguments = $this->baseArguments(null);
+        $arguments[1] = $this->createMock(WebhookClient::class);
+        $arguments[1]->expects($this->once())->method('dryRun')
+            ->with(WebhookClient::connectionProbeEvents())
+            ->willReturn([
+                'success' => true,
+                'url' => 'https://emporiqa.test/webhooks/sync/store-1/?dry_run=true',
+                'dry_run' => ['status' => 'dry_run', 'events' => []],
+            ]);
+        $arguments[2]->expects($this->never())->method('format');
+        $tester = new CommandTester(new TestConnectionCommand(...$arguments));
+
+        $this->assertSame(Command::SUCCESS, $tester->execute([]));
+        $display = $tester->getDisplay();
+        $this->assertStringContainsString('only the connection was tested', $display);
+        $this->assertStringContainsString('Dry run successful', $display);
+        $this->assertStringNotContainsString('No enabled, visible products found', $display);
+    }
+
+    public function testAnEmptyShopWithAWrongSecretStillFails(): void
+    {
+        $arguments = $this->baseArguments(null);
+        $arguments[1] = $this->createMock(WebhookClient::class);
+        $arguments[1]->method('dryRun')->willReturn([
+            'success' => false,
+            'url' => 'https://emporiqa.test/webhooks/sync/store-1/?dry_run=true',
+            'error' => 'HTTP 401: Invalid signature',
+        ]);
+        $tester = new CommandTester(new TestConnectionCommand(...$arguments));
+
+        $this->assertSame(Command::FAILURE, $tester->execute([]));
+        $this->assertStringContainsString('Invalid signature', $tester->getDisplay());
+    }
+
     /**
      * @return array<int, object>
      */
-    private function baseArguments(): array
+    private function baseArguments(?int $productId = 7): array
     {
         $config = $this->createMock(Config::class);
         $config->method('isEnabled')->willReturn(true);
         $config->method('getStoreId')->willReturn('store-1');
 
         $product = $this->createMock(Product::class);
-        $product->method('getId')->willReturn(7);
+        $product->method('getId')->willReturn($productId);
         $collection = $this->createMock(Collection::class);
         $collection->method('addAttributeToSelect')->willReturnSelf();
         $collection->method('addAttributeToFilter')->willReturnSelf();

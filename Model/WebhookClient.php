@@ -375,6 +375,19 @@ class WebhookClient
     }
 
     /**
+     * What Test Connection sends when the shop has no enabled, visible
+     * product yet: a delete of an ID that never exists. A dry run only
+     * validates it, so the signature, the Store ID and Emporiqa's answer are
+     * still checked on an empty shop.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public static function connectionProbeEvents(): array
+    {
+        return [['type' => 'product.deleted', 'data' => ['identification_number' => 'product-0']]];
+    }
+
+    /**
      * Warned from 2 minutes, well inside the 5 minutes Emporiqa allows, so
      * the merchant hears of a drifting clock before syncs start failing.
      */

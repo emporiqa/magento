@@ -35,6 +35,12 @@ bin/magento cache:flush
 
 Download from the [Adobe Commerce Marketplace](https://commercemarketplace.adobe.com/emporiqa-module-chat-assistant.html), extract to `app/code/Emporiqa/ChatAssistant/`, then run the same three `bin/magento` commands above.
 
+### Upgrading and uninstalling
+
+After replacing the module's code, run `bin/magento setup:upgrade`, then `bin/magento setup:di:compile` (in production mode, or whenever `generated/metadata` exists), then `bin/magento cache:flush`. Skipping the compile after an upgrade leaves Magento building the module's classes with the old constructor arguments, which breaks the storefront until it runs.
+
+To remove a module installed with Composer and everything it stored (its settings, its three `emporiqa_*` tables, the two order columns and its flags), run `bin/magento module:uninstall --remove-data Emporiqa_ChatAssistant`. Before 1.4.2 Magento never ran that cleanup, because the module had no entry in `setup_module`; `setup:upgrade` on 1.4.2 adds it. A module copied into `app/code` is removed by deleting its folder and running `setup:upgrade`; Magento does not run module cleanup there.
+
 ### Connect and sync
 
 1. Click **Emporiqa** in the admin sidebar. The **Sync Dashboard** opens with a Welcome card asking for two settings: **Store views to sync** (the widget appears on the views you pick, each in its own language) and **Brand attribute** (the product attribute holding the brand or manufacturer, used for "a Bosch dishwasher" style queries; leave on **None** if your catalog has no brand concept).
@@ -47,7 +53,7 @@ For "Where is my order?", add the **Order status** rule in Emporiqa (**Settings 
 
 ## Configuration
 
-All settings live at **Stores > Configuration > Emporiqa > Chat Assistant**. The Sync Dashboard at **Emporiqa > Sync Dashboard** is for triggering full syncs and testing the connection.
+All settings live at **Stores > Configuration > Emporiqa > Chat Assistant**. The Sync Dashboard at **Emporiqa > Sync Dashboard** is for triggering full syncs and testing the connection. **Test Connection** sends one product to Emporiqa's dry run, which checks it and saves nothing; on a shop with no enabled, visible product yet it tests the connection alone and says so.
 
 | Setting | Description | Default |
 |---------|-------------|---------|
@@ -83,11 +89,15 @@ When **only** a product's stock quantity or in-stock status changes (admin inven
 }
 ```
 
+A bundle or grouped product has no stock of its own: its status is what the storefront shows (`available` when Magento can sell it, which depends on its children's stock and, for a bundle, its required options) and its quantity is `null`. When a child's stock changes, its bundle and grouped products are queued on `emporiqa.stock.sync` and re-sent once Magento has updated their stock status.
+
 It uses the same channel keys and status values as the full product event, so it overwrites exactly those fields and nothing else, skipping the cost of reformatting names, descriptions, prices, categories, and images on every stock tick. A full content edit still sends the complete `product.updated` event, and when a product is saved fully in the same request its redundant availability event is suppressed.
 
 ## Keeping your catalog in sync
 
 Product and page saves put the changed IDs on the `emporiqa.sync.live` queue; the queue consumer loads, formats and sends them, so a save or a bulk import is not slowed down by formatting. A live save sends the same products a full sync would: a product that is Not Visible Individually is not sent on its own (a configurable product's variations go out under their parent), so setting a product to Not Visible Individually removes it from Emporiqa and making it visible again sends it again. Creating a configurable product sends the parent with its variations once, not once more per new variation. Deletions, stock-only updates and order events go through `emporiqa.webhook.send`. All of this needs Magento cron with `cron_consumers_runner` enabled (the default). If `cron_consumers_runner/consumers` in `app/etc/env.php` lists consumers explicitly (common on Adobe Commerce Cloud), add `emporiqa.sync.full.consumer`, `emporiqa.sync.live.consumer`, `emporiqa.webhook.consumer` and `emporiqa.stock.sync.consumer`. If the queues stop moving, the Sync Dashboard shows a yellow banner.
+
+A consumer that dies while it processes a message (killed, out of memory, a deploy) leaves that message "in progress" in `queue_message_status`. Magento's own cleanup (`mysqlmq_clean_messages`, twice a day) retries such a message only after **Retry Messages In Progress After** (Stores > Configuration > Advanced > System > MySQL Message Queue Cleanup, 1440 minutes by default). For the `emporiqa.sync.live` and `emporiqa.stock.sync` queues, which hold IDs and send current data when processed, the module's 5-minute cron (`emporiqa_sync_watchdog`) queues a fresh copy after 30 minutes instead, once per stuck message; one that stops its consumer six times is given up and logged. Full-sync chunks are re-queued the same way by their finish message. `emporiqa.webhook.send` messages hold events built earlier, so they are left to Magento's retry: lower that setting if you want them sooner.
 
 Nothing is dropped when Emporiqa is briefly unavailable. When Emporiqa asks the store to slow down (HTTP 429, or 503 with `Retry-After`), the consumer waits as long as it is asked and then continues. Server and network errors are retried with growing back-off, up to 6 attempts. While a full sync's chunks are retried, the Sync Dashboard shows the error and that nothing is removed from Emporiqa until every chunk is delivered. Only permanent failures (bad credentials, an unknown store, an event Emporiqa rejects as invalid) are given up on. Those stay in `queue_message_status` as errors, the Sync Dashboard counts them, and the reason is logged in `var/log/system.log`.
 
@@ -106,7 +116,9 @@ As a safety net, run a full sync once a week to catch any drift.
 
 ## Full sync
 
-A full sync lists every enabled, visible product (or active CMS page), opens a sync session with Emporiqa, and queues the IDs on `emporiqa.sync.full` in chunks of 50 products (25 pages), followed by one finish message. Queue consumers format and send the chunks. When every chunk has been delivered, the finish message closes the session and Emporiqa removes the items it did not see. If any chunk failed, the session is **not** closed and nothing is removed.
+A full sync lists every enabled, visible product (or active CMS page), opens a sync session with Emporiqa, and queues the IDs on `emporiqa.sync.full` in chunks of 50 products (25 pages), followed by one finish message. Queue consumers format and send the chunks. When every chunk has been delivered, the finish message closes the session and Emporiqa removes the items it did not see.
+
+CMS pages that are not content are not sent: the 404 page and the "Enable Cookies" page set for each store view (Stores > Configuration > General > Web > Default Pages), and pages without any text (empty, or only images or empty blocks). A full page sync removes ones an earlier version sent, and saving such a page removes it from Emporiqa. If any chunk failed, the session is **not** closed and nothing is removed.
 
 - **Sync Dashboard**: click **Sync Products** or **Sync Pages**. Progress survives a page reload, and **Cancel** stops the run. While the page is open it also sends chunks itself, so a sync moves even where the consumers are not running.
 - **CLI**: `bin/magento emporiqa:sync:products` queues the sync and then sends chunks from the same process until it ends. Running consumers help in parallel, and Ctrl+C only stops watching. Other options:
@@ -205,7 +217,7 @@ X-Emporiqa-Form-Key: <value of the form_key cookie>
 
 ## Order status rule
 
-`POST /rest/V1/emporiqa/action/orderstatus` (and `/rest/V1/emporiqa/action/verify` for the address check), on Magento's REST API, so it answers where Magento's storefront is switched off too. The base, `rest/V1/emporiqa/action/` on the default store view's secure link address (without a store code), is the **Order status address** on the configuration page and is sent to Emporiqa at connect. The module answers these routes itself, so the signed body and its signature header reach Emporiqa exactly as signed. The storefront routes of 1.4.0 (`/emporiqa/action/orderstatus`, `/verify`, `/customerprices`) still answer, for stores whose rule was set up with them; reconnecting moves the store to the REST address. Requests are signed with per-purpose keys derived from the connection secret (`X-Emporiqa-Action-Signature`, valid for 5 minutes, either secret accepted while you change it) and every answer is signed back (`X-Emporiqa-Response-Signature`). Only orders of the enabled store views are found; a guest gives the order's email, a signed-in customer only the order number. An unknown order and a wrong email get the same `not_found`. Lookups are limited per order number and per email (10 per 10 minutes) and per store (300), and a repeated `request_id` gets the same answer for 10 minutes.
+`POST /rest/V1/emporiqa/action/orderstatus` (and `/rest/V1/emporiqa/action/verify` for the address check), on Magento's REST API, so it answers where Magento's storefront is switched off too. The base, `rest/V1/emporiqa/action/` on the default store view's secure link address (without a store code), is the **Order status address** on the configuration page and is sent to Emporiqa at connect. The module answers these routes itself, so the signed body and its signature header reach Emporiqa exactly as signed. The storefront routes of 1.4.0 (`/emporiqa/action/orderstatus`, `/verify`, `/customerprices`, and `/customerinfo` since 1.4.2) still answer, for stores whose rule was set up with them; reconnecting moves the store to the REST address. Requests are signed with per-purpose keys derived from the connection secret (`X-Emporiqa-Action-Signature`, valid for 5 minutes, either secret accepted while you change it) and every answer is signed back (`X-Emporiqa-Response-Signature`). Only orders of the enabled store views are found; a guest gives the order's email, a signed-in customer only the order number. An unknown order and a wrong email get the same `not_found`. Lookups are limited per order number and per email (10 per 10 minutes) and per store (300), and a repeated `request_id` gets the same answer for 10 minutes.
 
 A found order answers with its status (`status_code`, `status_label`, `placed_at`, `tracking`) and its contents: `order_number`, `customer_name`, `currency`, `items` (up to 50: `name`, `sku`, `quantity`, `unit_price`, `total_price`, `variant` such as "Blue / XL"), `totals` (`subtotal`, `shipping`, `tax`, `discount` as a positive amount taken off, `total`), `payment_method`, `payment_status` (read from the paid and refunded amounts: paid, partially paid, pending, refunded, partially refunded), `shipping_method`, `shipping_address` and `billing_address` (`name`, `company`, `address1`, `address2`, `postcode`, `city`, `region`, `country` as an ISO code, `phone`). Amounts are numbers in the order's currency, with or without tax as the store view's sales display shows them (Stores > Configuration > Sales > Tax > Orders, Invoices, Credit Memos Display Settings); `tax` is informational and already in `total` when prices include tax. Keys the order has no value for are left out (a virtual order has no shipping keys). The customer's email and any customer or internal id are never sent back. Magento has no order fees, delivery time or expected delivery date of its own, so `fees`, `delivery_time` and `estimated_delivery` are not sent.
 
@@ -224,6 +236,25 @@ public function execute(\Magento\Framework\Event\Observer $observer): void
 ## Customer prices action
 
 `POST /rest/V1/emporiqa/action/customerprices` (the 1.4.0 storefront route `/emporiqa/action/customerprices` still answers), signed and answered like the Order status rule, for Emporiqa to quote a signed-in shopper their own prices. The request names the customer (from the signed-in customer token Emporiqa verified), up to 20 synced product ids (`product-123`, `variation-456`), and the channel, language, currency and country. Magento computes the prices as that customer in the matching store view: group prices, tier prices and catalog price rules of their customer group, special prices on their dates, and tax for their group's tax class and default address, shown with or without tax as the store view shows them. Products they cannot open there are left out (`found` with an empty `products` when none is left), and an unknown customer gets `not_found`. The answer holds prices only (`current_price`, `regular_price`, `price_incl_tax`, `price_excl_tax`, `tier_prices`, `prices_include_tax` per product and variation, and `variations` for a configurable product), product-level only: cart price rules and coupons are not included. Limited per customer (30 per 10 minutes) and per store (600). Nothing is saved and no cart is touched.
+
+## Customer info action
+
+`POST /rest/V1/emporiqa/action/customerinfo` (also `/emporiqa/action/customerinfo` on the storefront), signed, replayed and limited like customer prices: per customer (30 per 10 minutes) and per store (600), counted apart from customer prices. Emporiqa asks it who a signed-in shopper is, so "Where is my order?" is answered with their newest order without asking for a number, and a handoff reaches your team with the shopper's name and email. The request names only the customer, from the signed-in customer token Emporiqa verified (`customer.id`); without one it is `rejected` (`missing_field`), and an unknown customer, or one of a website with no enabled store view when accounts are per website, gets `not_found`.
+
+A found customer answers with `customer` (`name`, `first_name`, `last_name`, `email`, from the customer account, never from an order; empty ones left out) and `orders`: up to 10 of the account's own orders in the enabled store views, newest first, each with `order_number` (the increment ID), `placed_at` (ISO 8601), `status_code` (the same codes as Order status), `status_label` (your store's wording), `total` (the grand total) and `currency` (the order currency). Guest orders placed with the same email are not included, nor are carts. Nothing else is sent: no address, phone, customer group or internal ID.
+
+The `emporiqa_customer_info_data` event (with `customer`, `orders` and `transport`) runs after this is built, so an observer can change or remove any key, or add its own under `extra` (the same limits as Order status):
+
+```php
+public function execute(\Magento\Framework\Event\Observer $observer): void
+{
+    $transport = $observer->getData('transport');
+    $data = $transport->getData('data');
+    unset($data['customer']['email']);
+    $data['extra']['loyalty_tier'] = $observer->getData('customer')->getCustomAttribute('loyalty_tier')?->getValue();
+    $transport->setData('data', $data);
+}
+```
 
 ## Widget
 

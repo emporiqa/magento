@@ -1,7 +1,12 @@
 <?xml version="1.0"?>
 <config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="urn:magento:framework:Module/etc/module.xsd">
-    <module name="Emporiqa_ChatAssistant">
+    <!-- setup_version only gives the module its row in setup_module, without
+         which bin/magento module:uninstall never runs Setup/Uninstall. Schema
+         and data changes are declarative (db_schema.xml, Setup/Patch), so it
+         stays 1.0.0 and is not the module version (composer.json): a changing
+         value would make a downgrade fail on "code version lower than DB". -->
+    <module name="Emporiqa_ChatAssistant" setup_version="1.0.0">
         <sequence>
             <module name="Magento_Store"/>
             <module name="Magento_Catalog"/>

@@ -26,9 +26,10 @@ class RestRequestProcessor implements RequestProcessorInterface
         'verify' => ActionEndpoint::KEY_VERIFY,
         'orderstatus' => ActionEndpoint::KEY_ORDER_STATUS,
         'customerprices' => ActionEndpoint::KEY_CUSTOMER_PRICES,
+        'customerinfo' => ActionEndpoint::KEY_CUSTOMER_INFO,
     ];
 
-    private const PATH_PATTERN = '#^/V1/emporiqa/action/(verify|orderstatus|customerprices)/?$#';
+    private const PATH_PATTERN = '#^/V1/emporiqa/action/(verify|orderstatus|customerprices|customerinfo)/?$#';
 
     public function __construct(
         private ActionEndpoint $endpoint,

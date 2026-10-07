@@ -118,6 +118,75 @@ class PageFormatterTest extends TestCase
         $this->assertCount(0, $events);
     }
 
+    public function testTheStoreViews404AndEnableCookiesPagesAreNotSent(): void
+    {
+        $page = $this->createPageMock(1, '404 Not Found', 'no-route', '<p>The page you requested was not found.</p>', [0]);
+        $this->pageRepository->method('getById')->willReturn($page);
+        $this->config->method('isSystemPage')->with(1, 1, 'no-route')->willReturn(true);
+
+        $this->assertSame([], $this->formatter->format($page));
+        $this->assertSame(0, $this->formatter->getFormatErrorCount(), 'left out on purpose, not a failure');
+    }
+
+    /**
+     * @dataProvider emptyContents
+     */
+    public function testAPageWithoutTextIsNotSent(string $content): void
+    {
+        $page = $this->createPageMock(2, 'Home page', 'home', $content, [0]);
+        $this->pageRepository->method('getById')->willReturn($page);
+
+        $this->assertSame([], $this->formatter->format($page));
+        $this->assertSame(0, $this->formatter->getFormatErrorCount());
+    }
+
+    public static function emptyContents(): array
+    {
+        return [
+            'nothing' => [''],
+            'whitespace' => ["  \n\t "],
+            'empty markup' => ['<div class="row"><p>&nbsp;</p><p> </p></div>'],
+            'an image only' => ['<p><img src="https://shop.test/media/banner.jpg" alt=""></p>'],
+            'a script only' => ['<script>var a = 1;</script><style>p{}</style>'],
+        ];
+    }
+
+    public function testOnlyTheStoreViewsWhereThePageIsContentAreSent(): void
+    {
+        $config = $this->createMock(Config::class);
+        $config->method('getEnabledStoreViewIds')->willReturn([1, 2, 3]);
+        $config->method('getLanguageCode')->willReturnMap([[1, 'en-us'], [2, 'de-de'], [3, 'fr-fr']]);
+        // Store views 1 and 2 on website "base", 3 alone on "eu".
+        $config->method('getChannel')->willReturnMap([[1, 'base'], [2, 'base'], [3, 'eu']]);
+        // The page is store view 2's 404 page and store view 3's cookie page.
+        $config->method('isSystemPage')->willReturnCallback(fn (int $storeId) => $storeId !== 1);
+        $storeManager = $this->createMock(StoreManagerInterface::class);
+        $store = $this->createMock(Store::class);
+        $store->method('getBaseUrl')->willReturn('https://shop.test/');
+        $storeManager->method('getStore')->willReturn($store);
+        $filter = $this->createMock(Filter::class);
+        $filter->method('filter')->willReturnArgument(0);
+        $filterProvider = $this->createMock(FilterProvider::class);
+        $filterProvider->method('getPageFilter')->willReturn($filter);
+        $formatter = new PageFormatter(
+            $config,
+            $this->pageRepository,
+            $this->createMock(Emulation::class),
+            $filterProvider,
+            $this->createMock(LoggerInterface::class),
+            $this->frontendState(),
+            $this->storefrontUrl($storeManager),
+        );
+        $page = $this->createPageMock(7, 'Help', 'help', '<p>How can we help?</p>', [0]);
+        $this->pageRepository->method('getById')->willReturn($page);
+
+        $events = $formatter->format($page);
+
+        $this->assertSame(['base'], $events[0]['data']['channels']);
+        $this->assertSame(['base' => ['en-us' => 'Help']], $events[0]['data']['titles']);
+        $this->assertSame(['base' => ['en-us' => '<p>How can we help?</p>']], $events[0]['data']['contents']);
+    }
+
     public function testFormatForDeletion(): void
     {
         $page = $this->createPageMock(15);

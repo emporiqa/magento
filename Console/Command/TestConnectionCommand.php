@@ -63,22 +63,25 @@ class TestConnectionCommand extends Command
 
         $product = $this->findTestProduct();
         if ($product === null) {
-            $output->writeln('<error>No enabled, visible products found to test with.</error>');
-            return Command::FAILURE;
-        }
+            $output->writeln('<comment>' . __(
+                // phpcs:ignore Generic.Files.LineLength.TooLong -- one literal, so the phrase collector finds it
+                'There is no enabled, visible product yet, so only the connection was tested. Add a product, then run Test Connection again to check the product data.'
+            ) . '</comment>');
+            $events = WebhookClient::connectionProbeEvents();
+        } else {
+            $output->writeln(sprintf(
+                'Using product: %s (SKU: %s, type: %s, ID: %d)',
+                $product->getName(),
+                $product->getSku(),
+                $product->getTypeId(),
+                $product->getId()
+            ));
 
-        $output->writeln(sprintf(
-            'Using product: %s (SKU: %s, type: %s, ID: %d)',
-            $product->getName(),
-            $product->getSku(),
-            $product->getTypeId(),
-            $product->getId()
-        ));
-
-        $events = $this->productFormatter->format($product);
-        if (empty($events)) {
-            $output->writeln('<error>Product formatter returned no events.</error>');
-            return Command::FAILURE;
+            $events = $this->productFormatter->format($product);
+            if (empty($events)) {
+                $output->writeln('<error>Product formatter returned no events.</error>');
+                return Command::FAILURE;
+            }
         }
 
         $output->writeln(sprintf('Sending %d event(s) to dry run endpoint...', count($events)));

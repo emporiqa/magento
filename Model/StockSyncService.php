@@ -8,6 +8,7 @@ use Magento\Catalog\Api\ProductRepositoryInterface;
 use Magento\Catalog\Model\Product;
 use Magento\Catalog\Model\Product\Attribute\Source\Status;
 use Magento\ConfigurableProduct\Model\Product\Type\Configurable;
+use Emporiqa\ChatAssistant\Model\Inventory\CompositeParents;
 use Emporiqa\ChatAssistant\Model\Queue\WebhookPublisher;
 use Emporiqa\ChatAssistant\Model\Queue\StockSyncPublisher;
 use Psr\Log\LoggerInterface;
@@ -34,6 +35,7 @@ class StockSyncService
         private Configurable $configurableType,
         private LoggerInterface $logger,
         private ProductSyncRegistry $syncRegistry,
+        private CompositeParents $compositeParents,
     ) {}
 
     /**
@@ -68,6 +70,7 @@ class StockSyncService
         if (!empty($events)) {
             $this->webhookPublisher->publish($events);
         }
+        $this->deferCompositeParents($productIds);
     }
 
     /**
@@ -88,11 +91,13 @@ class StockSyncService
 
         $events = [];
         $synced = [];
+        $productIds = [];
 
         foreach ($skus as $sku) {
             try {
                 /** @var Product $product */
                 $product = $this->productRepository->get($sku);
+                $productIds[] = (int) $product->getId();
                 $this->collectAvailabilityForProduct((int) $product->getId(), $events, $synced);
             } catch (\Throwable $e) {
                 $this->logger->error('Emporiqa: Failed to resolve SKU for availability sync', [
@@ -104,6 +109,36 @@ class StockSyncService
 
         if (!empty($events)) {
             $this->webhookPublisher->publish($events);
+        }
+        $this->deferCompositeParents($productIds);
+    }
+
+    /**
+     * Queue the bundle and grouped products the changed products belong to,
+     * whose availability follows their children's stock. Deferred, not sent
+     * here: Magento's stock indexer updates a parent's stock status after
+     * the child's stock save that called us, so the queue consumer reads it
+     * once it is current. A parent's own pass queues nothing further (a
+     * bundle or grouped product is nobody's child), so this never loops.
+     *
+     * @param int[] $productIds
+     */
+    private function deferCompositeParents(array $productIds): void
+    {
+        $parents = [];
+        foreach (array_unique($productIds) as $productId) {
+            try {
+                array_push($parents, ...$this->compositeParents->ofChild((int) $productId));
+            } catch (\Throwable $e) {
+                $this->logger->error('Emporiqa: Failed to find bundle or grouped parents after a stock change', [
+                    'product_id' => $productId,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+        $parents = array_values(array_diff(array_unique($parents), $productIds));
+        if (!empty($parents)) {
+            $this->stockSyncPublisher->publish($parents);
         }
     }
 

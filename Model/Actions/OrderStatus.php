@@ -137,6 +137,32 @@ class OrderStatus
     }
 
     /**
+     * The store's wording for the order's status, in the order's store view.
+     */
+    public static function statusLabel(Order $order): string
+    {
+        $label = method_exists($order, 'getFrontendStatusLabel')
+            ? $order->getFrontendStatusLabel()
+            : $order->getStatusLabel();
+
+        return (string) $label;
+    }
+
+    /**
+     * When the order was placed, ISO 8601 with offset; '' when unknown.
+     */
+    public static function placedAt(Order $order): string
+    {
+        $createdAt = (string) $order->getCreatedAt();
+        if ($createdAt === '') {
+            return '';
+        }
+
+        // Magento stores created_at in UTC.
+        return (new \DateTimeImmutable($createdAt, new \DateTimeZone('UTC')))->format(\DateTimeInterface::ATOM);
+    }
+
+    /**
      * `data` per the catalog schema: status_code, status_label, placed_at,
      * tracking. OrderDetails adds the order's contents.
      *
@@ -144,20 +170,14 @@ class OrderStatus
      */
     private function buildData(Order $order): array
     {
-        $label = method_exists($order, 'getFrontendStatusLabel')
-            ? $order->getFrontendStatusLabel()
-            : $order->getStatusLabel();
-
         $data = [
-            'status_code' => $this->statusCode($order),
-            'status_label' => (string) $label,
+            'status_code' => self::statusCode($order),
+            'status_label' => self::statusLabel($order),
             'tracking' => [],
         ];
-        $createdAt = (string) $order->getCreatedAt();
-        if ($createdAt !== '') {
-            // Magento stores created_at in UTC.
-            $data['placed_at'] = (new \DateTimeImmutable($createdAt, new \DateTimeZone('UTC')))
-                ->format(\DateTimeInterface::ATOM);
+        $placedAt = self::placedAt($order);
+        if ($placedAt !== '') {
+            $data['placed_at'] = $placedAt;
         }
 
         $seen = [];
@@ -179,7 +199,11 @@ class OrderStatus
         return $data;
     }
 
-    private function statusCode(Order $order): string
+    /**
+     * The contract's status_code for an order (design §5.6); customer_info
+     * maps the same way.
+     */
+    public static function statusCode(Order $order): string
     {
         switch ($order->getState()) {
             case Order::STATE_NEW:

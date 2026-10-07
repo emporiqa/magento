@@ -36,6 +36,11 @@ class RequestGuard
 
     public const PRICES_PER_STORE = 600;
 
+    /** customer_info: the same ceilings as customer_prices, in buckets of its own. */
+    public const INFO_PER_CUSTOMER = 30;
+
+    public const INFO_PER_STORE = 600;
+
     public function __construct(
         private ResourceConnection $resource,
     ) {}
@@ -76,9 +81,33 @@ class RequestGuard
      */
     public function customerPricesLimitHit(int $customerId, ?int $now = null): ?array
     {
-        $buckets = ['prices:store' => self::PRICES_PER_STORE];
+        return $this->customerLimitHit('prices', $customerId, self::PRICES_PER_CUSTOMER, self::PRICES_PER_STORE, $now);
+    }
+
+    /**
+     * Count a customer_info call against its customer (30 per 10 minutes)
+     * and the store (600), apart from customer_prices.
+     *
+     * @return array{scope: string, retry_after: int}|null
+     */
+    public function customerInfoLimitHit(int $customerId, ?int $now = null): ?array
+    {
+        return $this->customerLimitHit('info', $customerId, self::INFO_PER_CUSTOMER, self::INFO_PER_STORE, $now);
+    }
+
+    /**
+     * @return array{scope: string, retry_after: int}|null
+     */
+    private function customerLimitHit(
+        string $action,
+        int $customerId,
+        int $perCustomer,
+        int $perStore,
+        ?int $now
+    ): ?array {
+        $buckets = [$action . ':store' => $perStore];
         if ($customerId > 0) {
-            $buckets['prices:customer:' . $customerId] = self::PRICES_PER_CUSTOMER;
+            $buckets[$action . ':customer:' . $customerId] = $perCustomer;
         }
 
         return $this->hit($buckets, $now ?? time());

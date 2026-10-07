@@ -280,7 +280,9 @@ require(['jquery'], function ($) {
     }
 
     function collectDryRunWarnings(data) {
-        var warnings = (data.clock_warning ? [data.clock_warning] : []).concat(data.storefront_warnings || []);
+        var warnings = (data.notice ? [data.notice] : [])
+            .concat(data.clock_warning ? [data.clock_warning] : [])
+            .concat(data.storefront_warnings || []);
         var events = (data.dry_run && data.dry_run.events) || [];
         for (var i = 0; i < events.length; i++) {
             var evWarnings = events[i].warnings || [];

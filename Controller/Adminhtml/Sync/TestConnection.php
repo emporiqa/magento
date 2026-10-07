@@ -37,16 +37,13 @@ class TestConnection extends Action implements HttpPostActionInterface
     {
         $product = $this->findTestProduct();
 
-        if ($product === null) {
-            return $this->jsonFactory->create()->setData([
-                'success' => false,
-                'error' => 'No enabled, visible products found to test with.',
-            ]);
-        }
+        // With no product yet the connection is still tested; only the
+        // product data check waits for one.
+        $events = $product === null
+            ? WebhookClient::connectionProbeEvents()
+            : $this->productFormatter->format($product);
 
-        $events = $this->productFormatter->format($product);
-
-        if (empty($events)) {
+        if ($product !== null && empty($events)) {
             return $this->jsonFactory->create()->setData([
                 'success' => false,
                 'error' => 'Product formatter returned no events for product ID ' . $product->getId() . '.',
@@ -68,12 +65,19 @@ class TestConnection extends Action implements HttpPostActionInterface
         } catch (\Throwable $e) {
             $result['storefront_warnings'] = [];
         }
-        $result['product_used'] = [
-            'id' => (int) $product->getId(),
-            'sku' => $product->getSku(),
-            'name' => $product->getName(),
-            'type' => $product->getTypeId(),
-        ];
+        if ($product === null) {
+            $result['notice'] = (string) __(
+                // phpcs:ignore Generic.Files.LineLength.TooLong -- one literal, so the phrase collector finds it
+                'There is no enabled, visible product yet, so only the connection was tested. Add a product, then run Test Connection again to check the product data.'
+            );
+        } else {
+            $result['product_used'] = [
+                'id' => (int) $product->getId(),
+                'sku' => $product->getSku(),
+                'name' => $product->getName(),
+                'type' => $product->getTypeId(),
+            ];
+        }
         $result['events_sent'] = count($events);
 
         return $this->jsonFactory->create()->setData($result);

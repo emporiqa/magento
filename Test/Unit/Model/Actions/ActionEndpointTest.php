@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Emporiqa\ChatAssistant\Test\Unit\Model\Actions;
 
 use Emporiqa\ChatAssistant\Model\Actions\ActionEndpoint;
+use Emporiqa\ChatAssistant\Model\Actions\CustomerInfo;
 use Emporiqa\ChatAssistant\Model\Actions\CustomerPrices;
 use Emporiqa\ChatAssistant\Model\Actions\OrderStatus;
 use Emporiqa\ChatAssistant\Model\Actions\RequestGuard;
@@ -32,6 +33,7 @@ class ActionEndpointTest extends TestCase
     private ConnectService&MockObject $connect;
     private OrderStatus&MockObject $orderStatus;
     private CustomerPrices&MockObject $customerPrices;
+    private CustomerInfo&MockObject $customerInfo;
     private RequestGuard&MockObject $guard;
 
     protected function setUp(): void
@@ -45,6 +47,10 @@ class ActionEndpointTest extends TestCase
         $this->customerPrices->method('customerId')->willReturnCallback(
             fn (array $payload) => (int) ($payload['customer']['id'] ?? 0)
         );
+        $this->customerInfo = $this->createMock(CustomerInfo::class);
+        $this->customerInfo->method('customerId')->willReturnCallback(
+            fn (array $payload) => (int) ($payload['customer']['id'] ?? 0)
+        );
         $this->guard = $this->createMock(RequestGuard::class);
 
         $this->endpoint = new ActionEndpoint(
@@ -52,6 +58,7 @@ class ActionEndpointTest extends TestCase
             $this->connect,
             $this->orderStatus,
             $this->customerPrices,
+            $this->customerInfo,
             $this->guard,
             $this->createMock(LoggerInterface::class),
         );
@@ -170,6 +177,7 @@ class ActionEndpointTest extends TestCase
             $this->connect,
             $this->orderStatus,
             $this->customerPrices,
+            $this->customerInfo,
             $this->guard,
             $this->createMock(LoggerInterface::class),
         );
@@ -370,5 +378,76 @@ class ActionEndpointTest extends TestCase
 
         $this->assertSame(404, $this->call('order_status', self::pricesPayload())[0]);
         $this->assertSame(404, $this->call('customer_prices', self::orderPayload())[0]);
+    }
+
+    private static function infoPayload(string $requestId = 'i-1'): array
+    {
+        return [
+            'rule' => 'customer_info',
+            'request_id' => $requestId,
+            'customer' => ['id' => '77'],
+        ];
+    }
+
+    public function testCustomerInfoAnswersSigned(): void
+    {
+        $found = ['status' => 'found', 'data' => ['customer' => ['name' => 'Jane Doe'], 'orders' => []]];
+        $this->customerInfo->expects($this->once())->method('handle')->willReturn($found);
+        $this->customerPrices->expects($this->never())->method('handle');
+        $this->orderStatus->expects($this->never())->method('handle');
+        $this->guard->expects($this->once())->method('customerInfoLimitHit')->with(77);
+        $this->guard->expects($this->never())->method('customerPricesLimitHit');
+        $this->guard->expects($this->never())->method('rateLimitHit');
+        $this->guard->expects($this->once())->method('remember')->with('i-1', 200, (string) json_encode($found));
+
+        $answer = $this->call('customer_info', self::infoPayload());
+
+        $this->assertSame(200, $answer[0]);
+        $this->assertSame($found, json_decode($answer[1], true));
+        $this->assertSignedFor('i-1', $answer);
+    }
+
+    public function testCustomerInfoUnsignedOrWronglySignedIs401WithoutALookup(): void
+    {
+        $this->customerInfo->expects($this->never())->method('handle');
+        $this->guard->expects($this->never())->method('customerInfoLimitHit');
+        $body = (string) json_encode(self::infoPayload());
+
+        $this->assertSame(401, $this->endpoint->handle('customer_info', 'POST', $body, self::sign($body, ['wrong']))[0]);
+        $this->assertSame(401, $this->endpoint->handle('customer_info', 'POST', $body, '')[0]);
+    }
+
+    public function testCustomerInfoReplayGivesTheSameAnswerWithoutALookup(): void
+    {
+        $this->guard->method('remembered')->with('i-1')->willReturn([200, '{"status":"not_found"}']);
+        $this->customerInfo->expects($this->never())->method('handle');
+        $this->guard->expects($this->never())->method('customerInfoLimitHit');
+
+        $answer = $this->call('customer_info', self::infoPayload());
+
+        $this->assertSame([200, '{"status":"not_found"}'], [$answer[0], $answer[1]]);
+        $this->assertSignedFor('i-1', $answer);
+    }
+
+    public function testCustomerInfoRateLimitIsSigned429(): void
+    {
+        $this->guard->method('customerInfoLimitHit')->willReturn(['scope' => 'store', 'retry_after' => 42]);
+        $this->customerInfo->expects($this->never())->method('handle');
+
+        $answer = $this->call('customer_info', self::infoPayload());
+
+        $this->assertSame(429, $answer[0]);
+        $this->assertSame('42', $answer[2]['Retry-After']);
+        $this->assertSame(['scope' => 'store'], json_decode($answer[1], true)['data']);
+        $this->assertSignedFor('i-1', $answer);
+    }
+
+    public function testCustomerInfoOnlyAnswersAtItsOwnAddress(): void
+    {
+        $this->customerInfo->expects($this->never())->method('handle');
+
+        $this->assertSame(404, $this->call('customer_prices', self::infoPayload())[0]);
+        $this->assertSame(404, $this->call('customer_info', self::pricesPayload())[0]);
+        $this->assertSame(404, $this->call('order_status', self::infoPayload())[0]);
     }
 }

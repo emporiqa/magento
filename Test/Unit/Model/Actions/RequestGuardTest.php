@@ -136,4 +136,32 @@ class RequestGuardTest extends TestCase
     {
         $this->assertSame('store', $this->guard(true)->customerPricesLimitHit(77)['scope']);
     }
+
+    public function testCustomerInfoHasItsOwnBucketsBesideCustomerPrices(): void
+    {
+        $guard = $this->guard();
+        $now = 1_800_000_000;
+        for ($i = 0; $i < RequestGuard::PRICES_PER_CUSTOMER; $i++) {
+            $guard->customerPricesLimitHit(77, $now);
+        }
+        // A customer at the customer_prices ceiling still gets customer_info.
+        for ($i = 0; $i < RequestGuard::INFO_PER_CUSTOMER; $i++) {
+            $this->assertNull($guard->customerInfoLimitHit(77, $now));
+        }
+
+        $this->assertSame('value', $guard->customerInfoLimitHit(77, $now)['scope']);
+        $this->assertNull($guard->customerInfoLimitHit(78, $now));
+
+        for ($i = 0; $i < RequestGuard::INFO_PER_STORE; $i++) {
+            $guard->customerInfoLimitHit(1000 + $i, $now);
+        }
+        $this->assertSame('store', $guard->customerInfoLimitHit(5000, $now)['scope']);
+        $this->assertSame(30, RequestGuard::INFO_PER_CUSTOMER);
+        $this->assertSame(600, RequestGuard::INFO_PER_STORE);
+    }
+
+    public function testCustomerInfoLimitFailsClosed(): void
+    {
+        $this->assertSame('store', $this->guard(true)->customerInfoLimitHit(77)['scope']);
+    }
 }

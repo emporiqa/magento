@@ -2075,6 +2075,125 @@ class ProductFormatterTest extends TestCase
         $this->assertEmpty($this->formatter->formatAvailability($product));
     }
 
+    // --- bundle and grouped: availability from isSalable(), no quantity ---
+
+    /**
+     * @dataProvider compositeTypes
+     */
+    public function testASalableCompositeIsAvailableWithoutAQuantityWhateverItsStockItemSays(string $type): void
+    {
+        // Magento keeps qty 0 with managed stock on a bundle or grouped
+        // product, and MSI has no salable quantity for it: that is not
+        // "out of stock" while the storefront sells it.
+        $stockItem = $this->createMock(StockItemInterface::class);
+        $stockItem->method('getIsInStock')->willReturn(true);
+        $stockItem->method('getManageStock')->willReturn(true);
+        $stockItem->method('getQty')->willReturn(0);
+        $stockItem->method('getBackorders')->willReturn(0);
+        $this->stockRegistry->method('getStockItem')->willReturn($stockItem);
+        $formatter = $this->formatterWithSalableQty([]);
+
+        $events = $formatter->formatAvailability($this->compositeProduct(60, $type, true, true));
+
+        $this->assertSame('available', $events[0]['data']['availability_statuses']['']);
+        $this->assertNull($events[0]['data']['stock_quantities']['']);
+    }
+
+    /**
+     * @dataProvider compositeTypes
+     */
+    public function testAnUnsalableCompositeIsOutOfStockWithoutAQuantity(string $type): void
+    {
+        $formatter = $this->formatterWithSalableQty([['qty' => 5]]);
+
+        $events = $formatter->formatAvailability($this->compositeProduct(61, $type, true, false));
+
+        $this->assertSame('out_of_stock', $events[0]['data']['availability_statuses']['']);
+        $this->assertNull($events[0]['data']['stock_quantities']['']);
+    }
+
+    public function testACompositeLoadedWithoutItsStockStatusReadsTheIndexedStatus(): void
+    {
+        // Without is_salable data, isSalable() only checks the status, so the
+        // indexed stock status decides.
+        $this->stockRegistry->method('getProductStockStatus')->with(62)->willReturn(0);
+
+        $events = $this->formatter->formatAvailability($this->compositeProduct(62, 'bundle', false, true));
+
+        $this->assertSame('out_of_stock', $events[0]['data']['availability_statuses']['']);
+    }
+
+    public function testACompositeInTheFullEventIsAvailableWithoutAQuantity(): void
+    {
+        $product = $this->compositeProduct(63, 'grouped', true, true);
+        $this->productRepository->method('getById')->willReturn($product);
+
+        $events = $this->formatter->format($product);
+
+        $this->assertSame('available', $events[0]['data']['availability_statuses']['']);
+        $this->assertNull($events[0]['data']['stock_quantities']['']);
+    }
+
+    public static function compositeTypes(): array
+    {
+        return ['bundle' => ['bundle'], 'grouped' => ['grouped']];
+    }
+
+    private function compositeProduct(int $id, string $type, bool $hasSalableData, bool $salable): Product&MockObject
+    {
+        $composite = $this->getMockBuilder(Product::class)
+            ->disableOriginalConstructor()
+            ->addMethods(['getDescription'])
+            ->onlyMethods([
+                'getId', 'getName', 'getSku', 'getPrice', 'getFinalPrice',
+                'getTypeId', 'getProductUrl', 'getStatus', 'isAvailable',
+                'getCategoryIds', 'getAttributeText', 'getAttributes',
+                'getMediaGalleryImages', 'setStoreId', 'getTierPrices',
+                'getWebsiteIds', 'getVisibility', 'getData', 'hasData', 'isSalable',
+            ])
+            ->getMock();
+        $composite->method('getId')->willReturn($id);
+        $composite->method('getName')->willReturn('Composite');
+        $composite->method('getSku')->willReturn('SKU-' . $id);
+        $composite->method('getPrice')->willReturn(10.0);
+        $composite->method('getFinalPrice')->willReturn(10.0);
+        $composite->method('getProductUrl')->willReturn('https://shop.test/product/SKU-' . $id);
+        $composite->method('getDescription')->willReturn('<p>A test product</p>');
+        $composite->method('getStatus')->willReturn(1);
+        $composite->method('getVisibility')->willReturn(4);
+        $composite->method('getData')->willReturn(null);
+        $composite->method('isAvailable')->willReturn(true);
+        $composite->method('getCategoryIds')->willReturn([]);
+        $composite->method('getAttributeText')->willReturn(null);
+        $composite->method('getAttributes')->willReturn([]);
+        $composite->method('getMediaGalleryImages')->willReturn(null);
+        $composite->method('getTierPrices')->willReturn([]);
+        $composite->method('getWebsiteIds')->willReturn(['1']);
+        $composite->method('setStoreId')->willReturnSelf();
+        $composite->method('getTypeId')->willReturn($type);
+        $composite->method('hasData')->willReturnCallback(fn ($key) => $key === 'is_salable' && $hasSalableData);
+        $composite->method('isSalable')->willReturn($salable);
+
+        return $composite;
+    }
+
+    private function formatterWithSalableQty(array $salableData): ProductFormatter
+    {
+        return new ProductFormatter(
+            $this->config,
+            $this->storeManager,
+            $this->stockRegistry,
+            $this->emulation,
+            $this->categoryCollectionFactory,
+            $this->logger,
+            $this->productRepository,
+            $this->taxHelper,
+            $this->configurableType,
+            $this->createSalableQtyService($salableData),
+            storefrontUrl: $this->storefrontUrl,
+        );
+    }
+
     // --- formatAvailability() — configurable products ---
 
     public function testFormatAvailabilityConfigurableAggregatesParentAndChildren(): void

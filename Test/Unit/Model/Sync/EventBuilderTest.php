@@ -323,6 +323,44 @@ class EventBuilderTest extends TestCase
         $this->builder->buildForLive('pages', [4], false);
     }
 
+    public function testAnActivePageLeftOutOfEveryStoreViewIsDeleted(): void
+    {
+        // A 404 or "Enable Cookies" page, or one without text: an earlier
+        // version sent it, so a save removes it from Emporiqa.
+        $page = $this->createMock(Page::class);
+        $page->method('isActive')->willReturn(true);
+        $this->pageRepository->method('getById')->willReturn($page);
+        $this->pageFormatter->method('format')->with($page)->willReturn([]);
+        $this->pageFormatter->expects($this->once())->method('formatForDeletion')->with($page)
+            ->willReturn([['type' => 'page.deleted', 'data' => ['identification_number' => 'page-1']]]);
+
+        $built = $this->builder->buildForLive('pages', [1], false);
+
+        $this->assertSame([['type' => 'page.deleted', 'data' => ['identification_number' => 'page-1']]], $built['events']);
+        $this->assertSame([], $built['failed']);
+    }
+
+    public function testAPageThatFailedToFormatIsNotDeleted(): void
+    {
+        $page = $this->createMock(Page::class);
+        $page->method('isActive')->willReturn(true);
+        $this->pageRepository->method('getById')->willReturn($page);
+        $errors = 0;
+        $this->pageFormatter->method('getFormatErrorCount')->willReturnCallback(function () use (&$errors) {
+            return $errors;
+        });
+        $this->pageFormatter->method('format')->willReturnCallback(function () use (&$errors) {
+            $errors++;
+            return [];
+        });
+        $this->pageFormatter->expects($this->never())->method('formatForDeletion');
+
+        $built = $this->builder->buildForLive('pages', [1], false);
+
+        $this->assertSame([], $built['events']);
+        $this->assertArrayHasKey('page-1', $built['failed']);
+    }
+
     /**
      * @param int[] $childIds
      * @return array<int, array<string, mixed>>

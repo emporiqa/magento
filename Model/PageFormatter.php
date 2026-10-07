@@ -31,6 +31,10 @@ class PageFormatter
     /**
      * Format a CMS page as a single consolidated event with nested translations.
      *
+     * A store view where the page is its 404 or "Enable Cookies" page, or
+     * where it has no text, is left out; with none left the page is not sent
+     * (a full sync then removes it from Emporiqa, a live update deletes it).
+     *
      * @return array<int, array<string, mixed>>
      */
     public function format(PageInterface $page, bool $isNew = false): array
@@ -66,11 +70,13 @@ class PageFormatter
         $allContents = [];
         $allLinks = [];
 
+        $leftOut = [];
         foreach ($channelGroups as $channel => $storeViewIds) {
             $channel = (string) $channel;
             $titles = [];
             $contents = [];
             $links = [];
+            $skipped = 0;
 
             foreach ($storeViewIds as $storeId) {
                 $language = $this->config->getLanguageCode($storeId);
@@ -80,10 +86,21 @@ class PageFormatter
                 try {
                     $storePage = $this->pageRepository->getById($pageId);
 
-                    $titles[$language] = $storePage->getTitle();
-
+                    // The store view's 404 and "Enable Cookies" pages are not
+                    // content, and a page without text has nothing to answer from.
+                    if ($this->config->isSystemPage((int) $storeId, $pageId, (string) $storePage->getIdentifier())) {
+                        $skipped++;
+                        continue;
+                    }
                     $renderedContent = $this->renderAsStorefront((string) ($storePage->getContent() ?? ''));
-                    $contents[$language] = $this->stripHtmlForText($renderedContent);
+                    $content = $this->stripHtmlForText($renderedContent);
+                    if (!self::hasText($content)) {
+                        $skipped++;
+                        continue;
+                    }
+
+                    $titles[$language] = $storePage->getTitle();
+                    $contents[$language] = $content;
 
                     $link = $this->storefrontUrl->pageUrl(
                         (int) $storeId,
@@ -106,6 +123,9 @@ class PageFormatter
             }
 
             if (empty($titles)) {
+                if ($skipped === count($storeViewIds)) {
+                    $leftOut[] = $channel;
+                }
                 continue;
             }
 
@@ -117,6 +137,10 @@ class PageFormatter
         if (empty($allTitles)) {
             return [];
         }
+        $channels = array_values(array_filter(
+            $channels,
+            static fn ($channel) => !in_array((string) $channel, $leftOut, true)
+        ));
 
         return [
             [
@@ -201,6 +225,18 @@ class PageFormatter
      * as-is. Mirrors ProductFormatter — see the docblock there for the
      * full rationale.
      */
+    /**
+     * Whether stripped page HTML has any visible text (an image or an empty
+     * block alone has none).
+     */
+    private static function hasText(string $html): bool
+    {
+        // Entities count as blanks: a page of only &nbsp; has no text.
+        $text = preg_replace('/&(?:[a-z][a-z0-9]*|#[0-9]+|#x[0-9a-f]+);|[\s\x{00A0}\x{200B}]+/iu', ' ', strip_tags($html));
+
+        return trim((string) $text) !== '';
+    }
+
     private function stripHtmlForText(string $html): string
     {
         if ($html === '') {

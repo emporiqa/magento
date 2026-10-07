@@ -49,6 +49,14 @@ class Uninstall implements UninstallInterface
         // Module flags: rules status, delta-sync checkpoint, special price day
         $connection->delete($setup->getTable('flag'), ['flag_code LIKE ?' => 'emporiqa\\_%']);
 
+        // The module's own tables (etc/db_schema.xml): connect nonces,
+        // remembered action answers and rate counters.
+        foreach (['emporiqa_connect_nonce', 'emporiqa_action_request', 'emporiqa_action_rate'] as $table) {
+            if ($connection->isTableExists($setup->getTable($table))) {
+                $connection->dropTable($setup->getTable($table));
+            }
+        }
+
         $setup->endSetup();
     }
 }

@@ -10,12 +10,14 @@ use Emporiqa\ChatAssistant\Model\Signature;
 use Psr\Log\LoggerInterface;
 
 /**
- * The endpoint for Emporiqa ready-made rules, behind the storefront
- * controllers at <actions base>/orderstatus, /customerprices and /verify
- * (the base, /emporiqa/action/, is sent at connect):
+ * The endpoint for Emporiqa ready-made rules and actions, behind the
+ * storefront controllers at /emporiqa/action/<name> and the REST routes at
+ * /rest/V1/emporiqa/action/<name> (Model/Actions/RestRequestProcessor):
  *
  *   orderstatus     read-only order lookup, signed both ways (scheme 2)
  *   customerprices  what a signed-in customer pays, signed both ways
+ *   customerinfo    a signed-in customer's name, email and newest orders,
+ *                   signed both ways
  *   verify          the origin proof during one-click connect, and the
  *                   signed endpoint challenge
  *
@@ -29,6 +31,10 @@ class ActionEndpoint
 
     public const KEY_CUSTOMER_PRICES = 'customer_prices';
 
+    public const KEY_CUSTOMER_INFO = 'customer_info';
+
+    private const LOOKUP_KEYS = [self::KEY_ORDER_STATUS, self::KEY_CUSTOMER_PRICES, self::KEY_CUSTOMER_INFO];
+
     private const ORIGIN_PROOF_MAX_BYTES = 4096;
 
     private const JSON_FLAGS = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE;
@@ -38,6 +44,7 @@ class ActionEndpoint
         private ConnectService $connectService,
         private OrderStatus $orderStatus,
         private CustomerPrices $customerPrices,
+        private CustomerInfo $customerInfo,
         private RequestGuard $guard,
         private LoggerInterface $logger,
     ) {}
@@ -84,7 +91,7 @@ class ActionEndpoint
             return $this->answerChallenge($payload, $requestId);
         }
 
-        if (!in_array($key, [self::KEY_ORDER_STATUS, self::KEY_CUSTOMER_PRICES], true) || $payload['rule'] !== $key) {
+        if (!in_array($key, self::LOOKUP_KEYS, true) || $payload['rule'] !== $key) {
             return $this->signed(404, ['status' => 'error', 'message_code' => 'disabled'], $requestId);
         }
 
@@ -95,12 +102,16 @@ class ActionEndpoint
             }
 
             // Counted after the dedupe, so Emporiqa's retry of one call is free.
-            $limited = $key === self::KEY_ORDER_STATUS
-                ? $this->guard->rateLimitHit(
+            $limited = match ($key) {
+                self::KEY_ORDER_STATUS => $this->guard->rateLimitHit(
                     OrderStatus::field($payload, 'order_number'),
                     OrderStatus::field($payload, 'email'),
-                )
-                : $this->guard->customerPricesLimitHit($this->customerPrices->customerId($payload));
+                ),
+                self::KEY_CUSTOMER_PRICES => $this->guard->customerPricesLimitHit(
+                    $this->customerPrices->customerId($payload)
+                ),
+                default => $this->guard->customerInfoLimitHit($this->customerInfo->customerId($payload)),
+            };
             if ($limited !== null) {
                 return $this->signed(
                     429,
@@ -110,9 +121,11 @@ class ActionEndpoint
                 );
             }
 
-            $answer = $key === self::KEY_ORDER_STATUS
-                ? $this->orderStatus->handle($payload)
-                : $this->customerPrices->handle($payload);
+            $answer = match ($key) {
+                self::KEY_ORDER_STATUS => $this->orderStatus->handle($payload),
+                self::KEY_CUSTOMER_PRICES => $this->customerPrices->handle($payload),
+                default => $this->customerInfo->handle($payload),
+            };
             $encoded = (string) json_encode($answer, self::JSON_FLAGS);
             $this->guard->remember($requestId, 200, $encoded);
         } catch (\Throwable $e) {

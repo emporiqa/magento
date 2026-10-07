@@ -40,7 +40,7 @@
         </resources>
     </route>
 
-    <!-- Ready-made rule actions (Order status, customer prices, verify), signed
+    <!-- Ready-made rule actions (Order status, customer prices, customer info, verify), signed
          by Emporiqa; answered by Model\Actions\RestRequestProcessor. GET verify
          answers 405, which the admin's storefront check looks for. -->
     <route url="/V1/emporiqa/action/verify" method="POST">
@@ -63,6 +63,12 @@
     </route>
     <route url="/V1/emporiqa/action/customerprices" method="POST">
         <service class="Emporiqa\ChatAssistant\Api\ActionsInterface" method="customerPrices"/>
+        <resources>
+            <resource ref="anonymous"/>
+        </resources>
+    </route>
+    <route url="/V1/emporiqa/action/customerinfo" method="POST">
+        <service class="Emporiqa\ChatAssistant\Api\ActionsInterface" method="customerInfo"/>
         <resources>
             <resource ref="anonymous"/>
         </resources>

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Emporiqa\ChatAssistant\Test\Unit\Model\Actions;
 
 use Emporiqa\ChatAssistant\Model\Actions\ActionEndpoint;
+use Emporiqa\ChatAssistant\Model\Actions\CustomerInfo;
 use Emporiqa\ChatAssistant\Model\Actions\CustomerPrices;
 use Emporiqa\ChatAssistant\Model\Actions\OrderStatus;
 use Emporiqa\ChatAssistant\Model\Actions\RequestGuard;
@@ -34,6 +35,7 @@ class RestRequestProcessorTest extends TestCase
     private const STORE = 'st_1';
 
     private OrderStatus $orderStatus;
+    private CustomerInfo $customerInfo;
     private Response $response;
     private RestRequestProcessor $processor;
 
@@ -43,12 +45,14 @@ class RestRequestProcessorTest extends TestCase
         $config->method('getWebhookSecret')->willReturn(self::SECRET);
         $config->method('getStoreId')->willReturn(self::STORE);
         $this->orderStatus = $this->createMock(OrderStatus::class);
+        $this->customerInfo = $this->createMock(CustomerInfo::class);
         $guard = $this->createMock(RequestGuard::class);
         $endpoint = new ActionEndpoint(
             $config,
             $this->createMock(ConnectService::class),
             $this->orderStatus,
             $this->createMock(CustomerPrices::class),
+            $this->customerInfo,
             $guard,
             $this->createMock(LoggerInterface::class),
         );
@@ -119,6 +123,38 @@ class RestRequestProcessorTest extends TestCase
         $this->assertSame('no-store', $this->response->getHeader('Cache-Control')->getFieldValue());
     }
 
+    public function testCustomerInfoBodyAndSignatureLeaveByteForByte(): void
+    {
+        $this->customerInfo->method('customerId')->willReturn(4);
+        $this->customerInfo->method('handle')->willReturn([
+            'status' => 'found',
+            'data' => [
+                'customer' => ['name' => 'Zoë Müller', 'email' => 'zoe@example.com'],
+                'orders' => [['order_number' => '000000042', 'placed_at' => '2026-10-01T08:30:00+00:00', 'total' => 59.9]],
+            ],
+        ]);
+        $body = '{"rule":"customer_info","request_id":"i-9","customer":{"id":"4"}}';
+
+        $request = $this->request('/V1/emporiqa/action/customerinfo', $body, $this->sign($body));
+        $this->assertTrue($this->processor->canProcess($request));
+        $this->processor->process($request);
+        $sent = $this->sent();
+
+        $this->assertSame(
+            '{"status":"found","data":{"customer":{"name":"Zoë Müller","email":"zoe@example.com"},'
+            . '"orders":[{"order_number":"000000042","placed_at":"2026-10-01T08:30:00+00:00","total":59.9}]}}',
+            $sent
+        );
+        $this->assertSame(200, $this->response->getHttpResponseCode());
+        $this->assertSame('ok', Signature::verifyHeader(
+            $this->response->getHeader('X-Emporiqa-Response-Signature')->getFieldValue(),
+            'i-9.' . $sent,
+            self::SECRET,
+            self::STORE,
+            Signature::LABEL_RESPONSE
+        ));
+    }
+
     public function testVerifyChallengeIsAnsweredAndSigned(): void
     {
         $challenge = str_repeat('ab', 32);
@@ -172,6 +208,7 @@ class RestRequestProcessorTest extends TestCase
             'verify' => ['/V1/emporiqa/action/verify', true],
             'order status' => ['/V1/emporiqa/action/orderstatus', true],
             'customer prices' => ['/V1/emporiqa/action/customerprices', true],
+            'customer info' => ['/V1/emporiqa/action/customerinfo', true],
             'trailing slash' => ['/V1/emporiqa/action/orderstatus/', true],
             'cart' => ['/V1/emporiqa/cart', false],
             'unknown action' => ['/V1/emporiqa/action/other', false],

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Emporiqa\ChatAssistant\Test\Unit\Model;
 
 use Emporiqa\ChatAssistant\Model\Config;
+use Emporiqa\ChatAssistant\Model\Inventory\CompositeParents;
 use Emporiqa\ChatAssistant\Model\ProductFormatter;
 use Emporiqa\ChatAssistant\Model\ProductSyncRegistry;
 use Emporiqa\ChatAssistant\Model\Queue\StockSyncPublisher;
@@ -30,6 +31,7 @@ class StockSyncServiceTest extends TestCase
     private Configurable&MockObject $configurableType;
     private LoggerInterface&MockObject $logger;
     private ProductSyncRegistry $syncRegistry;
+    private CompositeParents&MockObject $compositeParents;
 
     protected function setUp(): void
     {
@@ -41,6 +43,7 @@ class StockSyncServiceTest extends TestCase
         $this->configurableType = $this->createMock(Configurable::class);
         $this->logger = $this->createMock(LoggerInterface::class);
         $this->syncRegistry = new ProductSyncRegistry();
+        $this->compositeParents = $this->createMock(CompositeParents::class);
 
         $this->service = new StockSyncService(
             $this->config,
@@ -51,6 +54,7 @@ class StockSyncServiceTest extends TestCase
             $this->configurableType,
             $this->logger,
             $this->syncRegistry,
+            $this->compositeParents,
         );
     }
 
@@ -353,6 +357,71 @@ class StockSyncServiceTest extends TestCase
         $this->webhookPublisher->expects($this->once())->method('publish');
 
         $this->service->syncAvailabilityBySkus(['TEST-SKU']);
+    }
+
+    public function testAChildsStockChangeQueuesItsBundleAndGroupedParents(): void
+    {
+        $this->enableSync();
+        $child = $this->createProductMock(5, Status::STATUS_ENABLED);
+        $this->productRepository->method('getById')->with(5)->willReturn($child);
+        $this->productFormatter->method('formatAvailability')->willReturn([['type' => 'product.availability', 'data' => []]]);
+        $this->compositeParents->method('ofChild')->with(5)->willReturn([30, 31]);
+
+        // Deferred: the parents' stock status is re-indexed after this save.
+        $this->stockSyncPublisher->expects($this->once())->method('publish')->with([30, 31]);
+
+        $this->service->syncAvailabilityByProductIds([5]);
+    }
+
+    public function testParentsAreQueuedEvenWhenTheChildItselfIsSavedInFull(): void
+    {
+        $this->enableSync();
+        $this->syncRegistry->markFullySynced(5);
+        $this->compositeParents->method('ofChild')->with(5)->willReturn([30]);
+        $this->webhookPublisher->expects($this->never())->method('publish');
+
+        $this->stockSyncPublisher->expects($this->once())->method('publish')->with([30]);
+
+        $this->service->syncAvailabilityByProductIds([5]);
+    }
+
+    public function testAMsiSourceItemSaveQueuesCompositeParentsOnce(): void
+    {
+        $this->enableSync();
+        $a = $this->createProductMock(5, Status::STATUS_ENABLED);
+        $b = $this->createProductMock(6, Status::STATUS_ENABLED);
+        $this->productRepository->method('get')->willReturnMap([['A', false, null, false, $a], ['B', false, null, false, $b]]);
+        $this->productRepository->method('getById')->willReturnMap([[5, false, null, false, $a], [6, false, null, false, $b]]);
+        $this->productFormatter->method('formatAvailability')->willReturn([]);
+        // Both children belong to bundle 30; 6 is also in grouped 31.
+        $this->compositeParents->method('ofChild')->willReturnMap([[5, [30]], [6, [30, 31]]]);
+
+        $this->stockSyncPublisher->expects($this->once())->method('publish')->with([30, 31]);
+
+        $this->service->syncAvailabilityBySkus(['A', 'B']);
+    }
+
+    public function testNoCompositeParentQueuesNothing(): void
+    {
+        $this->enableSync();
+        $this->syncRegistry->markFullySynced(5);
+        $this->compositeParents->method('ofChild')->willReturn([]);
+
+        $this->stockSyncPublisher->expects($this->never())->method('publish');
+
+        $this->service->syncAvailabilityByProductIds([5]);
+    }
+
+    public function testAParentInTheSameBatchIsNotQueuedAgain(): void
+    {
+        $this->enableSync();
+        $this->syncRegistry->markFullySynced(5);
+        $this->syncRegistry->markFullySynced(30);
+        $this->compositeParents->method('ofChild')->willReturnMap([[5, [30]], [30, []]]);
+
+        $this->stockSyncPublisher->expects($this->never())->method('publish');
+
+        $this->service->syncAvailabilityByProductIds([5, 30]);
     }
 
     private function enableSync(): void
