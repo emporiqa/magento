@@ -32,6 +32,12 @@
                 <value id="emporiqa_wildcard" type="host">*.emporiqa.com</value>
             </values>
         </policy>
+        <!-- The widget's notification beep is generated in the browser and played from a blob: URL. -->
+        <policy id="media-src">
+            <values>
+                <value id="emporiqa_blob" type="host">blob:</value>
+            </values>
+        </policy>
         <policy id="font-src">
             <values>
                 <value id="emporiqa" type="host">emporiqa.com</value>

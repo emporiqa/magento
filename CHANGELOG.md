@@ -2,6 +2,15 @@
 
 All notable changes to the Emporiqa Magento 2 module will be documented in this file.
 
+## [1.4.3] - 2026-10-21
+
+### Fixed
+- **The chat widget could fail to load on HTTPS pages, and its cart could fail on HTTP pages.** The widget was cached once for both schemes, so an HTTPS page could get the copy rendered for HTTP, with `http://` script links the browser blocks as mixed content. The cart and signed-in customer token addresses were absolute, so on a shop whose pages and secure base URL differ in scheme or host their calls became cross-origin: the browser sent no session cookie and Magento answers without CORS headers, so they failed. HTTP and HTTPS pages now get their own cached widget, the widget scripts load over HTTPS when the store allows it, and the cart and token addresses are paths on the page's own address (a shop in a subdirectory keeps its path).
+- **Opening the chat logged a Content Security Policy violation** (`media-src`, `blob:`): the notification sound is generated in the browser and played from a `blob:` address, which Magento's default policy does not list. The module now allows `blob:` for `media-src`. Where the policy is enforced (Magento enforces it on checkout pages) the sound was silent.
+
+### Upgrade notes
+- Run `bin/magento setup:upgrade` and `bin/magento cache:flush` (`setup:di:compile` and `setup:static-content:deploy` in production mode).
+
 ## [1.4.2] - 2026-10-07
 
 ### Added

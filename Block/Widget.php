@@ -6,6 +6,7 @@ namespace Emporiqa\ChatAssistant\Block;
 
 use Emporiqa\ChatAssistant\Model\Config;
 use Magento\Framework\DataObject\IdentityInterface;
+use Magento\Framework\UrlInterface;
 use Magento\Framework\View\Element\Template;
 use Magento\Framework\View\Element\Template\Context;
 
@@ -39,6 +40,9 @@ class Widget extends Template implements IdentityInterface
     }
 
     /**
+     * The script URLs carry the page's scheme, so HTTP and HTTPS pages need their own copy:
+     * one cached copy for both served http:// scripts to HTTPS pages (blocked as mixed content).
+     *
      * @return string[]
      */
     public function getCacheKeyInfo(): array
@@ -47,6 +51,7 @@ class Widget extends Template implements IdentityInterface
             self::CACHE_TAG,
             (string) $this->_storeManager->getStore()->getId(),
             $this->_storeManager->getStore()->getCurrentCurrencyCode(),
+            $this->getRequest()->isSecure() ? 'https' : 'http',
         ];
     }
 
@@ -76,13 +81,28 @@ class Widget extends Template implements IdentityInterface
     }
 
     /**
-     * Build store-scoped REST base URL: {web_base}/rest/{store_code}
+     * Store-scoped REST base as a path: {web base path}/rest/{store_code}
      */
     private function getStoreRestBaseUrl(): string
     {
         $store = $this->_storeManager->getStore();
-        $webUrl = rtrim($store->getBaseUrl(\Magento\Framework\UrlInterface::URL_TYPE_WEB), '/');
-        return $webUrl . '/rest/' . $store->getCode();
+        $webPath = rtrim($this->onPageOrigin((string) $store->getBaseUrl(UrlInterface::URL_TYPE_WEB, true)), '/');
+        return $webPath . '/rest/' . $store->getCode();
+    }
+
+    /**
+     * The path and query of $url, so the browser resolves it on the page's own origin.
+     *
+     * The cart and token scripts send the shopper's session cookie (same-origin fetch). An absolute
+     * URL whose scheme or host differs from the page (an HTTP page with an HTTPS secure base URL, or
+     * an HTTPS page rendered from a block cached over HTTP) makes those calls cross-origin: no cookie
+     * is sent and Magento answers without CORS headers, so the call fails.
+     */
+    private function onPageOrigin(string $url): string
+    {
+        $parts = parse_url($url);
+        $path = '/' . ltrim((string) ($parts['path'] ?? ''), '/');
+        return isset($parts['query']) ? $path . '?' . $parts['query'] : $path;
     }
 
     public function getLanguage(): string
@@ -114,7 +134,7 @@ class Widget extends Template implements IdentityInterface
             'currency' => $this->getCurrency(),
             'channel' => $this->getChannel(),
             // Fetched only when a signed-in shopper opens the chat.
-            'tokenUrl' => $this->getUrl('emporiqa/token', ['_secure' => true, '_nosid' => true]),
+            'tokenUrl' => $this->onPageOrigin($this->getUrl('emporiqa/token', ['_secure' => true, '_nosid' => true])),
         ];
 
         return json_encode(

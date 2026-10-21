@@ -10,7 +10,7 @@ namespace Emporiqa\ChatAssistant\Model;
  */
 class ModuleVersion
 {
-    public const VERSION = '1.4.2';
+    public const VERSION = '1.4.3';
 
     public const HEADER_VALUE = 'magento/' . self::VERSION;
 }

@@ -15,7 +15,7 @@ if (!$block->isEnabled()) {
     return;
 }
 ?>
-<script src="<?= $escaper->escapeUrl($block->getViewFileUrl('Emporiqa_ChatAssistant::js/emporiqa-widget-loader.js')) ?>"
+<script src="<?= $escaper->escapeUrl($block->getViewFileUrl('Emporiqa_ChatAssistant::js/emporiqa-widget-loader.js', ['_secure' => true])) ?>"
         data-emporiqa-config="<?= $escaper->escapeHtmlAttr($block->getWidgetConfigJson()) ?>"></script>
-<script src="<?= $escaper->escapeUrl($block->getViewFileUrl('Emporiqa_ChatAssistant::js/emporiqa-cart.js')) ?>"></script>
-<script src="<?= $escaper->escapeUrl($block->getViewFileUrl('Emporiqa_ChatAssistant::js/emporiqa-customer-token.js')) ?>" defer></script>
+<script src="<?= $escaper->escapeUrl($block->getViewFileUrl('Emporiqa_ChatAssistant::js/emporiqa-cart.js', ['_secure' => true])) ?>"></script>
+<script src="<?= $escaper->escapeUrl($block->getViewFileUrl('Emporiqa_ChatAssistant::js/emporiqa-customer-token.js', ['_secure' => true])) ?>" defer></script>

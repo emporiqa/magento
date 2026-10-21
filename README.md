@@ -1,13 +1,13 @@
 # Emporiqa: AI Chatbot for Magento 2
 
-The [Emporiqa](https://emporiqa.com) AI chatbot for Magento 2 (Open Source and Adobe Commerce) reads the question your search bar cannot: say a shopper types something like "waterproof, under $150, in stock in my size", and your search returns 200 results with none of them matching. Emporiqa is an online salesperson that closes sales in your store: shoppers describe what they need or upload a photo of something they like, it finds matching products from your catalog, handles objections like "too expensive" with alternatives instead of a discount, answers questions from your CMS pages, and walks shoppers to cart and checkout in 65+ languages. This module syncs your product catalog and CMS pages to Emporiqa, embeds the chat widget on your storefront, and exposes endpoints for in-chat cart operations and order status lookups.
+The [Emporiqa](https://emporiqa.com) AI chatbot for Magento 2 (Open Source and Adobe Commerce) reads the question your search bar cannot: say a shopper types something like "waterproof, under $150, in stock in my size", and your search returns 200 results with none of them matching. Emporiqa is AI chat that sells before the purchase and serves after it. Before the purchase, shoppers describe what they need or upload a photo, and it finds matching products from your catalog, compares them and adds them to the cart. After it, it answers questions from your CMS pages and tells customers where their order is. A signed-in customer sees their own prices, as your shop calculates them, and is greeted by name. When a shopper needs a person, your team takes over the chat. It answers in 65+ languages. This module syncs your product catalog and CMS pages to Emporiqa, embeds the chat widget on your storefront, and exposes endpoints for in-chat cart operations and order status lookups.
 
 [![Emporiqa chat widget open on a storefront, answering which noise cancelling headphones under 400 euros suit long flights: it names the Sennheiser Momentum 4 for up to 60 hours with ANC and the Sony WH-1000XM5 at 250 g, and shows both as product cards with photo, price and a Cart button, above a message box with a photo button and a voice button](docs/images/lead-answer.webp)](https://demo.emporiqa.com)
 
 - **Integration overview**: [emporiqa.com/integrations/magento/](https://emporiqa.com/integrations/magento/)
 - **Full documentation**: [emporiqa.com/docs/magento/](https://emporiqa.com/docs/magento/) (architecture, webhook payload reference, CLI commands, sync sessions, plugin and DI customization, troubleshooting)
 - **Features**: [emporiqa.com/features/](https://emporiqa.com/features/) · **FAQ**: [emporiqa.com/faq/](https://emporiqa.com/faq/) · **Pricing**: [emporiqa.com/pricing/](https://emporiqa.com/pricing/)
-- **Live demo**: [demo.emporiqa.com](https://demo.emporiqa.com) and unedited conversations, refusals left in, at [emporiqa.com/proof/](https://emporiqa.com/proof/). That demo sells electronics, and the behavior is the same on any catalog.
+- **Live demo**: [demo.emporiqa.com](https://demo.emporiqa.com) and a [30-second video](https://www.youtube.com/watch?v=y7ARSIUxuXI). That demo sells electronics, and the behavior is the same on any catalog.
 
 ## Requirements
 
@@ -49,7 +49,7 @@ To remove a module installed with Composer and everything it stored (its setting
 
 **Prefer to paste credentials yourself?** Open **Stores > Configuration > Emporiqa > Chat Assistant** and expand **Manual credentials (advanced)**. Paste a **Store ID** and **Connection Secret** from your Emporiqa dashboard under **Settings > Integration > Integration overview**. Use this path when the one-click handshake cannot finish (corporate proxy, no outbound HTTPS from the admin, or restoring a backup). Both flows reach the same place.
 
-For "Where is my order?", add the **Order status** rule in Emporiqa (**Settings > Rules**, or **Open in Emporiqa** under **Ready-made rules** on the configuration page). If Emporiqa asks for the address, copy the **Order status address** shown under **Ready-made rules** into the rule.
+For "Where is my order?", add the **Order status** rule in Emporiqa (**Settings > Rules**, or **Open in Emporiqa** under **Ready-made rules** on the configuration page). If Emporiqa asks for the address, copy the **Order status address** shown under **Ready-made rules** into the rule. A shopper signed in to your shop gives only the order number. The other ready-made rules in **Settings > Rules** pass returns, cancellations, order changes, quotes and invoice requests to your team by email.
 
 ## Configuration
 
@@ -239,7 +239,7 @@ public function execute(\Magento\Framework\Event\Observer $observer): void
 
 ## Customer info action
 
-`POST /rest/V1/emporiqa/action/customerinfo` (also `/emporiqa/action/customerinfo` on the storefront), signed, replayed and limited like customer prices: per customer (30 per 10 minutes) and per store (600), counted apart from customer prices. Emporiqa asks it who a signed-in shopper is, so "Where is my order?" is answered with their newest order without asking for a number, and a handoff reaches your team with the shopper's name and email. The request names only the customer, from the signed-in customer token Emporiqa verified (`customer.id`); without one it is `rejected` (`missing_field`), and an unknown customer, or one of a website with no enabled store view when accounts are per website, gets `not_found`.
+`POST /rest/V1/emporiqa/action/customerinfo` (also `/emporiqa/action/customerinfo` on the storefront), signed, replayed and limited like customer prices: per customer (30 per 10 minutes) and per store (600), counted apart from customer prices. Emporiqa asks it who a signed-in shopper is, so "Where is my order?" is answered with their newest order without asking for a number, and their email is filled in for your rules. The request names only the customer, from the signed-in customer token Emporiqa verified (`customer.id`); without one it is `rejected` (`missing_field`), and an unknown customer, or one of a website with no enabled store view when accounts are per website, gets `not_found`.
 
 A found customer answers with `customer` (`name`, `first_name`, `last_name`, `email`, from the customer account, never from an order; empty ones left out) and `orders`: up to 10 of the account's own orders in the enabled store views, newest first, each with `order_number` (the increment ID), `placed_at` (ISO 8601), `status_code` (the same codes as Order status), `status_label` (your store's wording), `total` (the grand total) and `currency` (the order currency). Guest orders placed with the same email are not included, nor are carts. Nothing else is sent: no address, phone, customer group or internal ID.
 
@@ -284,7 +284,7 @@ Some stores keep Magento for the catalog and orders but show shoppers a separate
 
 ## Pricing
 
-The module is free. Emporiqa is pay-as-you-go: $0/month base + $0.25/conversation. New accounts get $25 of signup credit (about 100 conversations on us), no card required at signup. After the credit, the monthly cap defaults to $59 and is customer-adjustable from the billing dashboard. Voice mode (the shopper speaks and hears the answer read aloud) is optional and off by default: a conversation where the shopper speaks costs $0.15 more, charged once, and counts toward that cap. Prices exclude VAT. Enterprise option for catalogs over 100,000 products. Full pricing at [emporiqa.com/pricing/](https://emporiqa.com/pricing/).
+The module is free. Emporiqa is pay-as-you-go: $0/month base + $0.25/conversation. New accounts get $25 of signup credit (about 100 conversations on us), no card required at signup. You set a monthly spending limit on the billing page and can raise, lower or remove it. Voice mode (the shopper speaks and hears the answer read aloud) is optional and off by default: a conversation where the shopper speaks costs $0.15 more, charged once, and counts toward that limit. Prices exclude VAT. Enterprise option for catalogs over 100,000 products. Full pricing at [emporiqa.com/pricing/](https://emporiqa.com/pricing/).
 
 Emporiqa also works with WooCommerce, PrestaShop, Drupal Commerce, Sylius, and Shopware 6, and with any store through the webhook API. One account and dashboard runs across all of them.
 
