@@ -1,13 +1,13 @@
 # Emporiqa: AI Chatbot for Magento 2
 
-The [Emporiqa](https://emporiqa.com) AI chatbot for Magento 2 (Open Source and Adobe Commerce) reads the question your search bar cannot: say a shopper types something like "waterproof, under $150, in stock in my size", and your search returns 200 results with none of them matching. Emporiqa is AI chat that sells before the purchase and serves after it. Before the purchase, shoppers describe what they need or upload a photo, and it finds matching products from your catalog, compares them and adds them to the cart. After it, it answers questions from your CMS pages and tells customers where their order is. A signed-in customer sees their own prices, as your shop calculates them, and is greeted by name. When a shopper needs a person, your team takes over the chat. It answers in 65+ languages. This module syncs your product catalog and CMS pages to Emporiqa, embeds the chat widget on your storefront, and exposes endpoints for in-chat cart operations and order status lookups.
+The [Emporiqa](https://emporiqa.com) AI chatbot for Magento 2 (Open Source and Adobe Commerce) reads the question your search bar cannot: say a shopper types something like "waterproof, under $150, in stock in my size", and your search returns 200 results with none of them matching. Emporiqa is an AI shop assistant for sales and support, in the chat on your shop and in your shop's customer emails, working with your team: a person can take over any chat. Before the purchase, shoppers describe what they need or upload a photo, and it finds matching products from your catalog, compares them and adds them to the cart. After it, it answers questions from your CMS pages and tells customers where their order is. A signed-in customer sees their own prices, as your shop calculates them, and is greeted by name. When a shopper needs a person, your team takes over the chat. It answers in 65 languages. Customer emails: connect your shop's mailbox (Gmail, Google Workspace, Microsoft 365, Outlook.com, IONOS, Strato, OVHcloud or any IMAP mailbox) and Emporiqa drafts each reply from your catalog and pages, in the customer's language. Order details in drafts, and automatic replies, work on Gmail, Google Workspace and Microsoft (Outlook.com and Microsoft 365). Automatic replies are off until you switch them on. They cover only topics your team has already answered many times without changing the draft, and each waits 10 minutes so anyone can stop it. Every other reply is a draft your team checks and sends from your own address. Emporiqa never refunds, cancels or changes an order. This module syncs your product catalog and CMS pages to Emporiqa, embeds the chat widget on your storefront, and exposes endpoints for in-chat cart operations and order status lookups.
 
 [![Emporiqa chat widget open on a storefront, answering which noise cancelling headphones under 400 euros suit long flights: it names the Sennheiser Momentum 4 for up to 60 hours with ANC and the Sony WH-1000XM5 at 250 g, and shows both as product cards with photo, price and a Cart button, above a message box with a photo button and a voice button](docs/images/lead-answer.webp)](https://demo.emporiqa.com)
 
 - **Integration overview**: [emporiqa.com/integrations/magento/](https://emporiqa.com/integrations/magento/)
 - **Full documentation**: [emporiqa.com/docs/magento/](https://emporiqa.com/docs/magento/) (architecture, webhook payload reference, CLI commands, sync sessions, plugin and DI customization, troubleshooting)
 - **Features**: [emporiqa.com/features/](https://emporiqa.com/features/) · **FAQ**: [emporiqa.com/faq/](https://emporiqa.com/faq/) · **Pricing**: [emporiqa.com/pricing/](https://emporiqa.com/pricing/)
-- **Live demo**: [demo.emporiqa.com](https://demo.emporiqa.com) and a [30-second video](https://www.youtube.com/watch?v=y7ARSIUxuXI). That demo sells electronics, and the behavior is the same on any catalog.
+- **Live demo**: [demo.emporiqa.com](https://demo.emporiqa.com) and a [30-second video](https://www.youtube.com/watch?v=y7ARSIUxuXI). That demo sells electronics; on your shop the chat works from your own catalog, so a cosmetics shop's "fragrance-free moisturiser for sensitive skin" finds that shop's creams.
 
 ## Requirements
 
@@ -43,9 +43,12 @@ To remove a module installed with Composer and everything it stored (its setting
 
 ### Connect and sync
 
-1. Click **Emporiqa** in the admin sidebar. The **Sync Dashboard** opens with a Welcome card asking for two settings: **Store views to sync** (the widget appears on the views you pick, each in its own language) and **Brand attribute** (the product attribute holding the brand or manufacturer, used for "a Bosch dishwasher" style queries; leave on **None** if your catalog has no brand concept).
+1. Click **Emporiqa** in the admin sidebar. The **Sync Dashboard** opens with a Welcome card asking for two settings: **Store views to sync** (the chat shows on the views you pick, each in its own language, once you press Go live) and **Brand attribute** (the product attribute holding the brand or manufacturer, used for "a Bosch dishwasher" style queries; leave on **None** if your catalog has no brand concept).
 2. Click **Connect to Emporiqa**. A new tab opens on emporiqa.com. Create a free account (no card required, $25 of signup credit) or sign in if you already have one, then pick the store you want to connect. You land back in Magento with your Store ID and Connection Secret already saved.
-3. On the Sync Dashboard, click **Send my catalog**. Products and CMS pages flow through in the background with live progress; the widget appears on your enabled store views when the first product arrives.
+3. On the Sync Dashboard, click **Send my catalog**. Products and CMS pages flow through in the background with live progress.
+4. When the sync is done, test the chat in your Emporiqa dashboard and press **Go live**. Shoppers see nothing until you do.
+
+**Set it up from Claude or ChatGPT:** connect your assistant and it creates your store, sets up the chat and walks you through the install ([emporiqa.com/docs/ai-assistants/](https://emporiqa.com/docs/ai-assistants/)). You install the module and press Go live yourself.
 
 **Prefer to paste credentials yourself?** Open **Stores > Configuration > Emporiqa > Chat Assistant** and expand **Manual credentials (advanced)**. Paste a **Store ID** and **Connection Secret** from your Emporiqa dashboard under **Settings > Integration > Integration overview**. Use this path when the one-click handshake cannot finish (corporate proxy, no outbound HTTPS from the admin, or restoring a backup). Both flows reach the same place.
 
@@ -133,7 +136,7 @@ CMS pages that are not content are not sent: the 404 page and the "Enable Cookie
 
 ### Large catalogs
 
-A catalog of a few hundred thousand products takes several hours to ingest, more with each extra language. To keep the store side from being the bottleneck, run more than one full-sync consumer. In `app/etc/env.php`:
+A catalog of a few hundred thousand products takes several hours to ingest, more with each extra language. On our side, Emporiqa processes about 100,000 product updates an hour, so 40,000 products in one store view are usually indexed in about half an hour; each extra language or website adds its own copy, and your shop's own export speed comes on top. To keep the store side from being the bottleneck, run more than one full-sync consumer. In `app/etc/env.php`:
 
 ```php
 'cron_consumers_runner' => [
@@ -284,13 +287,13 @@ Some stores keep Magento for the catalog and orders but show shoppers a separate
 
 ## Pricing
 
-The module is free. Emporiqa is pay-as-you-go: $0/month base + $0.25/conversation. New accounts get $25 of signup credit (about 100 conversations on us), no card required at signup. You set a monthly spending limit on the billing page and can raise, lower or remove it. Voice mode (the shopper speaks and hears the answer read aloud) is optional and off by default: a conversation where the shopper speaks costs $0.15 more, charged once, and counts toward that limit. Prices exclude VAT. Enterprise option for catalogs over 100,000 products. Full pricing at [emporiqa.com/pricing/](https://emporiqa.com/pricing/).
+The module is free. Emporiqa is pay-as-you-go: $0.25 per conversation and $0.15 per AI-drafted email reply you send. New accounts get $25 of signup credit (about 100 conversations, once), no card required at signup. You set a monthly limit on the billing page ($199 for new stores, lower it any time): a ceiling, not a charge, which you can also raise or clear. At the limit the chat is hidden from your shop and charging stops. No seat fees, and AI model costs are included. Voice mode (the shopper speaks and hears the answer read aloud) is optional and off by default: a conversation where the shopper speaks costs $0.15 more, charged once, and counts toward that limit. Prices exclude VAT. Enterprise option for catalogs over 100,000 products. Full pricing at [emporiqa.com/pricing/](https://emporiqa.com/pricing/).
 
 Emporiqa also works with WooCommerce, PrestaShop, Drupal Commerce, Sylius, and Shopware 6, and with any store through the webhook API. One account and dashboard runs across all of them.
 
 ## Support
 
-Email support@emporiqa.com, or start from the [Magento documentation](https://emporiqa.com/docs/magento/).
+Email support@emporiqa.com, or start from the [Magento documentation](https://emporiqa.com/docs/magento/). Rosen Hristov works with every store himself, before and after the sale.
 
 ## License
 
