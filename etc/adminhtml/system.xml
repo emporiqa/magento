@@ -38,6 +38,25 @@
                     <frontend_model>Emporiqa\ChatAssistant\Block\Adminhtml\System\Config\OrderStatusRule</frontend_model>
                 </field>
             </group>
+            <group id="chat_on_pages" translate="label comment" type="text" sortOrder="17" showInDefault="1" showInWebsite="0" showInStore="0">
+                <label>Put the chat on your pages</label>
+                <frontend_model>Emporiqa\ChatAssistant\Block\Adminhtml\System\Config\ChatOnPagesFieldset</frontend_model>
+                <comment>Links and a chat page you paste into your pages open your AI shop assistant; a question link sends its question with one click.</comment>
+                <field id="question_link" translate="label comment" type="text" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Question link</label>
+                    <frontend_model>Emporiqa\ChatAssistant\Block\Adminhtml\System\Config\PageSnippet</frontend_model>
+                    <comment>Change the question in both places to one your shoppers ask.</comment>
+                </field>
+                <field id="open_link" translate="label" type="text" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Chat link</label>
+                    <frontend_model>Emporiqa\ChatAssistant\Block\Adminhtml\System\Config\PageSnippet</frontend_model>
+                </field>
+                <field id="chat_page" translate="label comment" type="text" sortOrder="30" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Chat page</label>
+                    <frontend_model>Emporiqa\ChatAssistant\Block\Adminhtml\System\Config\PageSnippet</frontend_model>
+                    <comment>The chat shows inside the page instead of the corner. Give it a height, or it is at least 560px tall.</comment>
+                </field>
+            </group>
             <group id="manual_credentials" translate="label comment" type="text" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0">
                 <label>Manual credentials (advanced)</label>
                 <comment><![CDATA[Most stores should use the Connect button above. Use these fields only if the one-click connect did not finish, or if you are pasting credentials from your Emporiqa dashboard.]]></comment>

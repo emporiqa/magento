@@ -20,7 +20,11 @@
       });
       return;
     }
-    // Hyvä: ask the theme to reload the customer sections (mini cart included).
+    // Hyvä reloads the customer sections (mini cart included) from the server
+    // only when this cookie is gone; otherwise the event replays its stored copy.
+    if (window.hyva && typeof window.hyva.setCookie === 'function') {
+      window.hyva.setCookie('mage-cache-sessid', '', -1, true);
+    }
     window.dispatchEvent(new CustomEvent('reload-customer-section-data'));
   }
 

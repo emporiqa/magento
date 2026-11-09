@@ -1,13 +1,14 @@
 # Emporiqa: AI Chatbot for Magento 2
 
-The [Emporiqa](https://emporiqa.com) AI chatbot for Magento 2 (Open Source and Adobe Commerce) reads the question your search bar cannot: say a shopper types something like "waterproof, under $150, in stock in my size", and your search returns 200 results with none of them matching. Emporiqa is an AI shop assistant for sales and support, in the chat on your shop and in your shop's customer emails, working with your team: a person can take over any chat. Before the purchase, shoppers describe what they need or upload a photo, and it finds matching products from your catalog, compares them and adds them to the cart. After it, it answers questions from your CMS pages and tells customers where their order is. A signed-in customer sees their own prices, as your shop calculates them, and is greeted by name. When a shopper needs a person, your team takes over the chat. It answers in 65 languages. Customer emails: connect your shop's mailbox (Gmail, Google Workspace, Microsoft 365, Outlook.com, IONOS, Strato, OVHcloud or any IMAP mailbox) and Emporiqa drafts each reply from your catalog and pages, in the customer's language. Order details in drafts, and automatic replies, work on Gmail, Google Workspace and Microsoft (Outlook.com and Microsoft 365). Automatic replies are off until you switch them on. They cover only topics your team has already answered many times without changing the draft, and each waits 10 minutes so anyone can stop it. Every other reply is a draft your team checks and sends from your own address. Emporiqa never refunds, cancels or changes an order. This module syncs your product catalog and CMS pages to Emporiqa, embeds the chat widget on your storefront, and exposes endpoints for in-chat cart operations and order status lookups.
+The [Emporiqa](https://emporiqa.com) AI shop assistant for Magento 2 (Open Source and Adobe Commerce) reads the question your search bar cannot: say a shopper types something like "waterproof, under $150, in stock in my size", and your search returns 200 results with none of them matching. It handles sales and support, in the chat on your shop and in your shop's customer emails, working with your team: a person can take over any chat. Before the purchase, shoppers describe what they need or upload a photo, and it finds matching products from your catalog, compares them and adds them to the cart. After it, it answers questions from your CMS pages and tells customers where their order is. A signed-in customer sees their own prices, as your shop calculates them, and is greeted by name. When a shopper needs a person, your team takes over the chat. It answers in 65 languages. Customer emails: connect your shop's mailbox (Gmail, Google Workspace, Microsoft 365, Outlook.com, IONOS, Strato, OVHcloud or any IMAP mailbox) and Emporiqa drafts each reply from your catalog and pages, in the customer's language. Order details in drafts, and automatic replies, work on Gmail, Google Workspace and Microsoft (Outlook.com and Microsoft 365). Automatic replies are off until you switch them on. They cover only topics your team has already answered many times without changing the draft, and each waits 10 minutes so anyone can stop it. Every other reply is a draft your team checks and sends from your own address. Emporiqa never refunds, cancels or changes an order. This module syncs your product catalog and CMS pages to Emporiqa, embeds the chat widget on your storefront, and exposes endpoints for in-chat cart operations and order status lookups.
 
-[![Emporiqa chat widget open on a storefront, answering which noise cancelling headphones under 400 euros suit long flights: it names the Sennheiser Momentum 4 for up to 60 hours with ANC and the Sony WH-1000XM5 at 250 g, and shows both as product cards with photo, price and a Cart button, above a message box with a photo button and a voice button](docs/images/lead-answer.webp)](https://demo.emporiqa.com)
+[![Emporiqa chat on the demo store, answering which headphones are better for long flights, the Sony WH-1000XM5 or the Sennheiser Momentum 4: it picks the Sennheiser for its 60-hour ANC battery, offers to add it to the cart, and shows a comparison table of both with photo, price, brand and battery, above a message box with a photo button and a voice button](docs/images/lead-answer.webp)](https://demo.emporiqa.com)
 
 - **Integration overview**: [emporiqa.com/integrations/magento/](https://emporiqa.com/integrations/magento/)
 - **Full documentation**: [emporiqa.com/docs/magento/](https://emporiqa.com/docs/magento/) (architecture, webhook payload reference, CLI commands, sync sessions, plugin and DI customization, troubleshooting)
 - **Features**: [emporiqa.com/features/](https://emporiqa.com/features/) · **FAQ**: [emporiqa.com/faq/](https://emporiqa.com/faq/) · **Pricing**: [emporiqa.com/pricing/](https://emporiqa.com/pricing/)
 - **Live demo**: [demo.emporiqa.com](https://demo.emporiqa.com) and a [30-second video](https://www.youtube.com/watch?v=y7ARSIUxuXI). That demo sells electronics; on your shop the chat works from your own catalog, so a cosmetics shop's "fragrance-free moisturiser for sensitive skin" finds that shop's creams.
+- **Put the chat on your pages**: copy a question link, a chat link or a chat page from the configuration page into your CMS pages, blocks and product descriptions (see [Open the chat from your pages](#open-the-chat-from-your-pages))
 
 ## Requirements
 
@@ -65,6 +66,7 @@ All settings live at **Stores > Configuration > Emporiqa > Chat Assistant**. The
 | Enabled Store Views | Store views to sync and show the widget on | Every active store view |
 | Brand Attribute | Product attribute holding the brand or manufacturer. Leave empty only if your catalog has no brand concept | (none) |
 | Order status address | Read-only address for the Order status rule in Emporiqa, under **Ready-made rules** (shown once Emporiqa offers rules to the store) | auto-generated |
+| Put the chat on your pages | Read-only snippets to paste into your pages, see [Open the chat from your pages](#open-the-chat-from-your-pages) (shown once connected) | (nothing added to your pages) |
 | Sync Products | Real-time product sync | On |
 | Sync CMS Pages | Real-time CMS page sync | On |
 | Catch Changes from Imports | Every 5 minutes, also send products whose `updated_at` changed. Turn on if products change through imports, ERP or PIM integrations, or direct database writes, which skip Magento's save events | Off |
@@ -149,7 +151,7 @@ A catalog of a few hundred thousand products takes several hours to ingest, more
 ],
 ```
 
-Progress is read from the MySQL queue tables (`queue_message`, `queue_message_status`). Keep `emporiqa.sync.full` on the `db` connection. If it is overridden to another broker in `env.php`, the sync refuses to start rather than finalize a session it cannot verify.
+Progress is read from the MySQL queue tables (`queue_message`, `queue_message_status`). Keep `emporiqa.sync.full` on the `db` connection. If it is overridden to another broker in `env.php`, the sync refuses to start, so it never finalizes a session it cannot verify.
 
 ## Product payload fields
 
@@ -273,6 +275,18 @@ Parameters are set for you:
 | `language` | Current store view language mapping |
 | `currency` | Current store currency |
 | `channel` | Magento website code (always sent) |
+
+### Open the chat from your pages
+
+Once the module is connected, **Put the chat on your pages** on the configuration page (**Stores > Configuration > Emporiqa > Chat Assistant**) gives you three snippets to paste into your content, each with a Copy button:
+
+```html
+<a href="#emporiqa=Is it waterproof?" class="emporiqa-ask">Is it waterproof?</a>
+<a href="#emporiqa" class="emporiqa-ask">Chat with us</a>
+<div class="emporiqa-inline"></div>
+```
+
+The first opens the chat with its question, the second opens the chat, and the third shows the chat inside the page instead of in the corner (give the div a height, or it is at least 560px tall). A Page Builder **HTML Code** element keeps all three, in a CMS page, a CMS block or a product description; without Page Builder, click **Show / Hide Editor** and paste into the HTML. To show one on every product page, put it in a CMS block and add the block under **Content > Widgets** (type **CMS Static Block**, displayed on **All Product Types**). A question is sent straight away once your store is listed under Site lock in Emporiqa (**Settings > Security**); otherwise it is filled in for the shopper to send. The snippets need no inline JavaScript, so they work under Magento's Content Security Policy and on Hyvä. The module adds nothing to your storefront by itself. More options: [Open the chat from your page](https://emporiqa.com/docs/widget-embedding/#open-from-page).
 
 ## When Magento does not render your storefront
 

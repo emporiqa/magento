@@ -2,6 +2,17 @@
 
 All notable changes to the Emporiqa Magento 2 module will be documented in this file.
 
+## [1.4.4] - 2026-11-09
+
+### Added
+- **Put the chat on your pages**, a group on the configuration page (Stores > Configuration > Emporiqa > Chat Assistant), shown once the store is connected: a question link, a link that opens the chat and a chat page, where the chat shows inside your page instead of in the corner, each with a Copy button. A click on a question link opens your AI shop assistant and sends the question; until your store is listed under Site lock in Emporiqa (Settings > Security), the question is filled in for the shopper to send. Paste them into a Page Builder HTML Code element in a CMS page, a CMS block or a product description; to show one on every product page, add a CMS block with it under Content > Widgets. The module adds nothing to your storefront by itself. Needs the Emporiqa release of November 2026 or later.
+
+### Fixed
+- **On Hyvä, the mini cart could show the wrong count after the chat changed the cart.** Only the first change reached the header; later updates, removals and clears left the old count, even after a page reload, while the cart itself was correct. Each change in the chat now reloads the mini cart from the shop.
+
+### Upgrade notes
+- Run `bin/magento setup:upgrade` and `bin/magento cache:flush` (`setup:di:compile` and `setup:static-content:deploy` in production mode). Nothing is migrated.
+
 ## [1.4.3] - 2026-10-21
 
 ### Fixed
