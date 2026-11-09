@@ -20,6 +20,7 @@ use Magento\Framework\DataObject;
 use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Quote\Api\CartRepositoryInterface;
 use Magento\Quote\Model\Quote;
+use Magento\Quote\Model\Quote\Address;
 use Magento\Store\Model\Store;
 use Magento\Store\Model\StoreManagerInterface;
 use PHPUnit\Framework\MockObject\MockObject;
@@ -53,6 +54,8 @@ class CartManagementTest extends TestCase
     /** @var array<int, \Magento\Quote\Model\Quote\Item> */
     private array $items = [];
     private StorefrontUrl&MockObject $storefrontUrl;
+    /** @var string[] */
+    private array $quoteSteps = [];
 
     protected function setUp(): void
     {
@@ -64,6 +67,26 @@ class CartManagementTest extends TestCase
         $this->quote->method('addProduct')->willReturnCallback(function ($product, $request) {
             $this->added[] = [$product, $request];
             return $this->createMock(\Magento\Quote\Model\Quote\Item::class);
+        });
+        $address = $this->getMockBuilder(Address::class)
+            ->disableOriginalConstructor()
+            ->addMethods(['setCollectShippingRates'])
+            ->getMock();
+        $address->method('setCollectShippingRates')->willReturnCallback(function ($value) use ($address) {
+            $this->quoteSteps[] = 'rates:' . var_export($value, true);
+            return $address;
+        });
+        $this->quote->method('getBillingAddress')->willReturnCallback(function () use ($address) {
+            $this->quoteSteps[] = 'billing';
+            return $address;
+        });
+        $this->quote->method('getShippingAddress')->willReturnCallback(function () use ($address) {
+            $this->quoteSteps[] = 'shipping';
+            return $address;
+        });
+        $this->quote->method('collectTotals')->willReturnCallback(function () {
+            $this->quoteSteps[] = 'totals';
+            return $this->quote;
         });
         $checkoutSession = $this->createMock(CheckoutSession::class);
         $checkoutSession->method('getQuote')->willReturn($this->quote);
@@ -179,6 +202,18 @@ class CartManagementTest extends TestCase
 
         $this->assertTrue($result['success']);
         $this->assertSame($product, $this->added[0][0]);
+    }
+
+    /**
+     * Totals are collected per address: without these steps a new guest cart reports a total of 0.
+     */
+    public function testTheQuoteHasItsAddressesBeforeTotalsAreCollected(): void
+    {
+        $this->product(13);
+
+        $this->add('product-13');
+
+        $this->assertSame(['billing', 'shipping', 'rates:true', 'totals'], $this->quoteSteps);
     }
 
     public function testAHiddenChildOfAVisibleConfigurableOnThisWebsiteIsAddedThroughIt(): void

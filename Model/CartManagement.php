@@ -80,8 +80,7 @@ class CartManagement implements CartManagementInterface
                 $this->addProductToQuote($quote, $entityId, $quantity);
             }
 
-            $quote->collectTotals();
-            $this->cartRepository->save($quote);
+            $this->saveQuote($quote);
 
             return [
                 'success' => true,
@@ -129,8 +128,7 @@ class CartManagement implements CartManagementInterface
                 $newQty = 1.0;
             }
             $quoteItem->setQty($newQty);
-            $quote->collectTotals();
-            $this->cartRepository->save($quote);
+            $this->saveQuote($quote);
 
             return [
                 'success' => true,
@@ -172,8 +170,7 @@ class CartManagement implements CartManagementInterface
             }
 
             $quote->removeItem($quoteItem->getId());
-            $quote->collectTotals();
-            $this->cartRepository->save($quote);
+            $this->saveQuote($quote);
 
             return [
                 'success' => true,
@@ -206,8 +203,7 @@ class CartManagement implements CartManagementInterface
                 $quote->removeItem($item->getId());
             }
 
-            $quote->collectTotals();
-            $this->cartRepository->save($quote);
+            $this->saveQuote($quote);
 
             return [
                 'success' => true,
@@ -290,6 +286,18 @@ class CartManagement implements CartManagementInterface
         if (is_string($result)) {
             throw new \Magento\Framework\Exception\LocalizedException(__($result));
         }
+    }
+
+    /**
+     * Totals are collected per quote address, so a new guest quote without
+     * addresses has a grand total of 0. Same steps as Magento's Cart::save().
+     */
+    private function saveQuote(Quote $quote): void
+    {
+        $quote->getBillingAddress();
+        $quote->getShippingAddress()->setCollectShippingRates(true);
+        $quote->collectTotals();
+        $this->cartRepository->save($quote);
     }
 
     private function getConfigurableParentIds(int $childId): array

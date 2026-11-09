@@ -9,6 +9,7 @@ All notable changes to the Emporiqa Magento 2 module will be documented in this 
 
 ### Fixed
 - **On Hyvä, the mini cart could show the wrong count after the chat changed the cart.** Only the first change reached the header; later updates, removals and clears left the old count, even after a page reload, while the cart itself was correct. Each change in the chat now reloads the mini cart from the shop.
+- **The chat's cart showed a total of $0.00.** A guest's new cart had no total yet, so the cart card in the chat showed 0 while the item prices and the order at checkout were correct. The cart total now follows the same steps as Magento's own cart.
 
 ### Upgrade notes
 - Run `bin/magento setup:upgrade` and `bin/magento cache:flush` (`setup:di:compile` and `setup:static-content:deploy` in production mode). Nothing is migrated.
