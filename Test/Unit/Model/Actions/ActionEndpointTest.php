@@ -7,10 +7,12 @@ namespace Emporiqa\ChatAssistant\Test\Unit\Model\Actions;
 use Emporiqa\ChatAssistant\Model\Actions\ActionEndpoint;
 use Emporiqa\ChatAssistant\Model\Actions\CustomerInfo;
 use Emporiqa\ChatAssistant\Model\Actions\CustomerPrices;
+use Emporiqa\ChatAssistant\Model\Actions\OrdersByEmail;
 use Emporiqa\ChatAssistant\Model\Actions\OrderStatus;
 use Emporiqa\ChatAssistant\Model\Actions\RequestGuard;
 use Emporiqa\ChatAssistant\Model\Config;
 use Emporiqa\ChatAssistant\Model\ConnectService;
+use Emporiqa\ChatAssistant\Model\ModuleVersion;
 use Emporiqa\ChatAssistant\Model\Signature;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
@@ -34,6 +36,8 @@ class ActionEndpointTest extends TestCase
     private OrderStatus&MockObject $orderStatus;
     private CustomerPrices&MockObject $customerPrices;
     private CustomerInfo&MockObject $customerInfo;
+    /** @var OrdersByEmail&MockObject */
+    private OrdersByEmail&MockObject $ordersByEmail;
     private RequestGuard&MockObject $guard;
 
     protected function setUp(): void
@@ -51,6 +55,10 @@ class ActionEndpointTest extends TestCase
         $this->customerInfo->method('customerId')->willReturnCallback(
             fn (array $payload) => (int) ($payload['customer']['id'] ?? 0)
         );
+        $this->ordersByEmail = $this->createMock(OrdersByEmail::class);
+        $this->ordersByEmail->method('email')->willReturnCallback(
+            fn (array $payload) => is_string($payload['email'] ?? null) ? trim($payload['email']) : ''
+        );
         $this->guard = $this->createMock(RequestGuard::class);
 
         $this->endpoint = new ActionEndpoint(
@@ -59,6 +67,7 @@ class ActionEndpointTest extends TestCase
             $this->orderStatus,
             $this->customerPrices,
             $this->customerInfo,
+            $this->ordersByEmail,
             $this->guard,
             $this->createMock(LoggerInterface::class),
         );
@@ -178,6 +187,7 @@ class ActionEndpointTest extends TestCase
             $this->orderStatus,
             $this->customerPrices,
             $this->customerInfo,
+            $this->ordersByEmail,
             $this->guard,
             $this->createMock(LoggerInterface::class),
         );
@@ -440,6 +450,129 @@ class ActionEndpointTest extends TestCase
         $this->assertSame('42', $answer[2]['Retry-After']);
         $this->assertSame(['scope' => 'store'], json_decode($answer[1], true)['data']);
         $this->assertSignedFor('i-1', $answer);
+    }
+
+    private static function ordersByEmailPayload(string $requestId = 'o-1'): array
+    {
+        return [
+            'rule' => 'orders_by_email',
+            'request_id' => $requestId,
+            'email' => 'Jane@Example.com',
+            'limit' => 10,
+            'placed_after' => '2024-12-10',
+        ];
+    }
+
+    public function testOrdersByEmailAnswersSignedAndCountsTheEmail(): void
+    {
+        $found = [
+            'status' => 'found',
+            'data' => ['orders' => [['order_number' => '000000042', 'status_code' => 'shipped']]],
+        ];
+        $this->ordersByEmail->expects($this->once())->method('handle')->willReturn($found);
+        $this->orderStatus->expects($this->never())->method('handle');
+        $this->customerInfo->expects($this->never())->method('handle');
+        $this->guard->expects($this->once())->method('ordersByEmailLimitHit')->with('Jane@Example.com');
+        $this->guard->expects($this->never())->method('rateLimitHit');
+        $this->guard->expects($this->never())->method('customerInfoLimitHit');
+        $this->guard->expects($this->once())->method('remember')->with('o-1', 200, (string) json_encode($found));
+
+        $answer = $this->call('orders_by_email', self::ordersByEmailPayload());
+
+        $this->assertSame(200, $answer[0]);
+        $this->assertSame($found, json_decode($answer[1], true));
+        $this->assertSignedFor('o-1', $answer);
+    }
+
+    public function testOrdersByEmailUnsignedOrWronglySignedIs401WithoutALookupOrACount(): void
+    {
+        $this->ordersByEmail->expects($this->never())->method('handle');
+        $this->guard->expects($this->never())->method('ordersByEmailLimitHit');
+        $this->guard->expects($this->never())->method('remembered');
+        $body = (string) json_encode(self::ordersByEmailPayload());
+
+        foreach ([self::sign($body, ['wrong']), '', self::sign($body, [self::SECRET], time() - 301)] as $header) {
+            $answer = $this->endpoint->handle('orders_by_email', 'POST', $body, $header);
+            $this->assertSame(401, $answer[0]);
+            $this->assertArrayNotHasKey('X-Emporiqa-Response-Signature', $answer[2]);
+        }
+        // Signed for another body: the email cannot be swapped after signing.
+        $other = (string) json_encode(['email' => 'other@example.com'] + self::ordersByEmailPayload());
+        $this->assertSame(401, $this->endpoint->handle('orders_by_email', 'POST', $other, self::sign($body))[0]);
+    }
+
+    public function testOrdersByEmailReplayGivesTheSameAnswerWithoutALookupOrACount(): void
+    {
+        $this->guard->method('remembered')->with('o-1')->willReturn([200, '{"status":"not_found"}']);
+        $this->ordersByEmail->expects($this->never())->method('handle');
+        $this->guard->expects($this->never())->method('ordersByEmailLimitHit');
+
+        $answer = $this->call('orders_by_email', self::ordersByEmailPayload());
+
+        $this->assertSame([200, '{"status":"not_found"}'], [$answer[0], $answer[1]]);
+        $this->assertSignedFor('o-1', $answer);
+    }
+
+    public function testOrdersByEmailRateLimitIsSigned429WithoutALookup(): void
+    {
+        $this->guard->method('ordersByEmailLimitHit')->willReturn(['scope' => 'value', 'retry_after' => 42]);
+        $this->ordersByEmail->expects($this->never())->method('handle');
+
+        $answer = $this->call('orders_by_email', self::ordersByEmailPayload());
+
+        $this->assertSame(429, $answer[0]);
+        $this->assertSame('42', $answer[2]['Retry-After']);
+        $this->assertSame(['scope' => 'value'], json_decode($answer[1], true)['data']);
+        $this->assertSignedFor('o-1', $answer);
+    }
+
+    public function testOrdersByEmailOnlyAnswersAtItsOwnAddress(): void
+    {
+        $this->ordersByEmail->expects($this->never())->method('handle');
+
+        $this->assertSame(404, $this->call('order_status', self::ordersByEmailPayload())[0]);
+        $this->assertSame(404, $this->call('customer_info', self::ordersByEmailPayload())[0]);
+        $this->assertSame(404, $this->call('verify', self::ordersByEmailPayload())[0]);
+        $this->assertSame(404, $this->call('orders_by_email', self::infoPayload())[0]);
+        $this->assertSame(404, $this->call('orders_by_email', self::orderPayload())[0]);
+    }
+
+    public function testEverySignedAnswerNamesTheModuleVersion(): void
+    {
+        $this->ordersByEmail->method('handle')->willReturn(['status' => 'not_found']);
+        $this->orderStatus->method('handle')->willThrowException(new \RuntimeException('boom'));
+        $this->guard->method('customerInfoLimitHit')->willReturn(['scope' => 'store', 'retry_after' => 1]);
+        $signed = [
+            'verify' => $this->call(
+                'verify',
+                ['rule' => 'verify', 'challenge' => str_repeat('ab', 32), 'request_id' => 'c-1']
+            ),
+            'orders_by_email' => $this->call('orders_by_email', self::ordersByEmailPayload()),
+            'internal error' => $this->call('order_status', self::orderPayload()),
+            'rate limited' => $this->call('customer_info', self::infoPayload()),
+            'wrong address' => $this->call('customer_prices', self::ordersByEmailPayload()),
+            'no request_id' => $this->call('orders_by_email', ['rule' => 'orders_by_email']),
+        ];
+
+        foreach ($signed as $name => $answer) {
+            $this->assertArrayHasKey('X-Emporiqa-Response-Signature', $answer[2], $name);
+            $this->assertSame(ModuleVersion::HEADER_VALUE, $answer[2]['X-Emporiqa-Plugin-Version'] ?? null, $name);
+        }
+        $this->assertMatchesRegularExpression('#^magento/\d+\.\d+\.\d+$#', ModuleVersion::HEADER_VALUE);
+    }
+
+    public function testUnsignedAnswersDoNotNameTheModuleVersion(): void
+    {
+        $body = (string) json_encode(self::ordersByEmailPayload());
+
+        $this->assertSame([], $this->endpoint->handle('orders_by_email', 'POST', $body, '')[2]);
+        $this->assertSame([], $this->endpoint->handle('orders_by_email', 'GET', '', '')[2]);
+        $this->assertSame([], $this->endpoint->handle(
+            'verify',
+            'POST',
+            (string) json_encode(['state' => 's', 'nonce' => 'hello']),
+            ''
+        )[2]);
     }
 
     public function testCustomerInfoOnlyAnswersAtItsOwnAddress(): void

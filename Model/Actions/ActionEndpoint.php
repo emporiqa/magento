@@ -6,6 +6,7 @@ namespace Emporiqa\ChatAssistant\Model\Actions;
 
 use Emporiqa\ChatAssistant\Model\Config;
 use Emporiqa\ChatAssistant\Model\ConnectService;
+use Emporiqa\ChatAssistant\Model\ModuleVersion;
 use Emporiqa\ChatAssistant\Model\Signature;
 use Psr\Log\LoggerInterface;
 
@@ -18,10 +19,14 @@ use Psr\Log\LoggerInterface;
  *   customerprices  what a signed-in customer pays, signed both ways
  *   customerinfo    a signed-in customer's name, email and newest orders,
  *                   signed both ways
+ *   ordersbyemail   the newest orders placed with one email address, for
+ *                   the store's team, signed both ways
  *   verify          the origin proof during one-click connect, and the
  *                   signed endpoint challenge
  *
  * Returns [HTTP code, raw body, headers] so the controllers only send it.
+ * Every signed answer also names the module version, so Emporiqa learns
+ * which actions this shop answers from a signed verify.
  */
 class ActionEndpoint
 {
@@ -33,7 +38,14 @@ class ActionEndpoint
 
     public const KEY_CUSTOMER_INFO = 'customer_info';
 
-    private const LOOKUP_KEYS = [self::KEY_ORDER_STATUS, self::KEY_CUSTOMER_PRICES, self::KEY_CUSTOMER_INFO];
+    public const KEY_ORDERS_BY_EMAIL = 'orders_by_email';
+
+    private const LOOKUP_KEYS = [
+        self::KEY_ORDER_STATUS,
+        self::KEY_CUSTOMER_PRICES,
+        self::KEY_CUSTOMER_INFO,
+        self::KEY_ORDERS_BY_EMAIL,
+    ];
 
     private const ORIGIN_PROOF_MAX_BYTES = 4096;
 
@@ -45,6 +57,7 @@ class ActionEndpoint
         private OrderStatus $orderStatus,
         private CustomerPrices $customerPrices,
         private CustomerInfo $customerInfo,
+        private OrdersByEmail $ordersByEmail,
         private RequestGuard $guard,
         private LoggerInterface $logger,
     ) {}
@@ -110,6 +123,7 @@ class ActionEndpoint
                 self::KEY_CUSTOMER_PRICES => $this->guard->customerPricesLimitHit(
                     $this->customerPrices->customerId($payload)
                 ),
+                self::KEY_ORDERS_BY_EMAIL => $this->guard->ordersByEmailLimitHit($this->ordersByEmail->email($payload)),
                 default => $this->guard->customerInfoLimitHit($this->customerInfo->customerId($payload)),
             };
             if ($limited !== null) {
@@ -124,12 +138,22 @@ class ActionEndpoint
             $answer = match ($key) {
                 self::KEY_ORDER_STATUS => $this->orderStatus->handle($payload),
                 self::KEY_CUSTOMER_PRICES => $this->customerPrices->handle($payload),
+                self::KEY_ORDERS_BY_EMAIL => $this->ordersByEmail->handle($payload),
                 default => $this->customerInfo->handle($payload),
             };
             $encoded = (string) json_encode($answer, self::JSON_FLAGS);
             $this->guard->remember($requestId, 200, $encoded);
         } catch (\Throwable $e) {
-            $this->logger->error('[Emporiqa] ' . $key . ' failed: ' . $e->getMessage());
+            // Not the message: a database error quotes its query, with the
+            // shopper's email or order number in it.
+            $this->logger->error(sprintf(
+                '[Emporiqa] %s failed: %s (code %s) at %s:%d',
+                $key,
+                get_class($e),
+                (string) $e->getCode(),
+                $e->getFile(),
+                $e->getLine()
+            ));
 
             return $this->signed(500, ['status' => 'error', 'message_code' => 'internal'], $requestId);
         }
@@ -210,6 +234,7 @@ class ActionEndpoint
             $this->config->getStoreId()
         );
         $headers['X-Emporiqa-Response-Signature'] = Signature::buildHeader($key, $requestId . '.' . $body);
+        $headers['X-Emporiqa-Plugin-Version'] = ModuleVersion::HEADER_VALUE;
 
         return [$code, $body, $headers];
     }

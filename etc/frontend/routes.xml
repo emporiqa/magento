@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <!--
- ~ Storefront routes: /emporiqa/action/{orderstatus,customerprices,customerinfo,verify} (ready-made rules,
+ ~ Storefront routes: /emporiqa/action/{orderstatus,customerprices,customerinfo,ordersbyemail,verify} (ready-made rules,
  ~ signed server-to-server calls) and /emporiqa/token (the customer token).
  -->
 <config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"

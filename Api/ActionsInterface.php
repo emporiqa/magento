@@ -6,7 +6,7 @@ namespace Emporiqa\ChatAssistant\Api;
 
 /**
  * The REST routes of the ready-made rule actions (etc/webapi.xml):
- * POST /rest/V1/emporiqa/action/{verify,orderstatus,customerprices,customerinfo}.
+ * POST /rest/V1/emporiqa/action/{verify,orderstatus,customerprices,customerinfo,ordersbyemail}.
  *
  * Model\Actions\RestRequestProcessor answers them before Magento's own REST
  * processor would call these methods, because the signed body and its
@@ -43,4 +43,11 @@ interface ActionsInterface
      * @return string
      */
     public function customerInfo(): string;
+
+    /**
+     * The newest orders placed with one email address, for the store's team.
+     *
+     * @return string
+     */
+    public function ordersByEmail(): string;
 }

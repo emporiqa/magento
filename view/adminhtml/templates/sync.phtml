@@ -85,7 +85,7 @@ $selectedBrand = $block->getSelectedBrandAttribute();
                     </p>
                     <ol class="emporiqa-welcome-steps emporiqa-welcome-steps--compact">
                         <li><span class="emporiqa-step-num">1</span><span><?= $escaper->escapeHtml(__('We open emporiqa.com in this tab.')) ?></span></li>
-                        <li><span class="emporiqa-step-num">2</span><span><?= $escaper->escapeHtml(__('Sign in or sign up free ($25 credit, no card).')) ?></span></li>
+                        <li><span class="emporiqa-step-num">2</span><span><?= $escaper->escapeHtml(__('Sign in or sign up (free credit to start, no card).')) ?></span></li>
                         <li><span class="emporiqa-step-num">3</span><span><?= $escaper->escapeHtml(__('Pick the Emporiqa store, return here, sync starts.')) ?></span></li>
                     </ol>
 
@@ -103,7 +103,7 @@ $selectedBrand = $block->getSelectedBrandAttribute();
             <?php endif; ?>
 
             <p class="emporiqa-welcome-manual">
-                <?= $escaper->escapeHtml(__('On HTTP, behind a proxy that blocks the redirect, or just prefer to paste credentials?')) ?>
+                <?= $escaper->escapeHtml(__('On HTTP, behind a proxy that blocks the redirect, or prefer to paste credentials yourself?')) ?>
                 <a href="<?= $escaper->escapeUrl($configUrl) ?>"><?= $escaper->escapeHtml(__('Enter Store ID and Connection Secret manually.')) ?></a>
             </p>
         </div>
@@ -195,7 +195,7 @@ $selectedBrand = $block->getSelectedBrandAttribute();
         <button id="emporiqa-test-btn" class="action-default scalable" type="button">
             <span><?= $escaper->escapeHtml(__('Test Connection (Dry Run)')) ?></span>
         </button>
-        <p class="emporiqa-btn-description">Sends a real product to validate connection, signature, and data format — no data is stored</p>
+        <p class="emporiqa-btn-description"><?= $escaper->escapeHtml(__('Sends one of your products to check the connection, signature and data format. Nothing is stored.')) ?></p>
         <div id="emporiqa-test-result" class="emporiqa-result" style="display:none;"></div>
     </div>
 

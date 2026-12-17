@@ -2,6 +2,27 @@
 
 All notable changes to the Emporiqa Magento 2 module will be documented in this file.
 
+## [1.5.0] - 2026-12-11
+
+### Added
+- **`orders_by_email` action**, `POST /rest/V1/emporiqa/action/ordersbyemail` (and `/emporiqa/action/ordersbyemail` on the storefront), signed, replayed and answered like customer info, so your team sees a customer's orders next to their email in Emporiqa without typing an order number. It answers up to 10 orders placed with that exact email address in the enabled store views, newest first and at most two years back, guest and account orders alike: order number, date, status (the Order status codes and your store's wording), total and currency. These are exactly the orders Order status opens with that email. The address must be equal, case aside: never a partial match, and `%` or `_` in an address are plain characters. Nothing else is sent: no name, address, customer ID or the email itself. Limited per email (10 per 10 minutes) and per store (300), apart from Order status (README, "Orders by email action").
+- **Every signed action answer names the module version** (`X-Emporiqa-Plugin-Version`, as on sync webhooks), the connection check (`verify`) included, so Emporiqa knows which actions your shop answers without waiting for a sync.
+
+### Changed
+- Clearer wording on the Emporiqa dashboard page and the one-click Connect steps in the admin. The Test Connection description can now be translated.
+- README: the product tour link, how your team works with the chat and customer emails from the Emporiqa dashboard, and a link to the pricing page in place of the listed rates.
+
+### Fixed
+- **A failed action could write a shopper's email or order number to Magento's log**: the database error it logged quotes its query. It now logs the error's type and where it happened, nothing from the request.
+- A lookup limited on a value ending in "store" (an email address on the `.store` domain, for one) was reported to Emporiqa as the store-wide limit rather than that value's.
+- **The chat's cart lost its product pictures.** Only the item just added had one; every item already in the cart came without a picture, because Magento loads a cart's products without their base image. Those items now show the product's small image, or its thumbnail when it has none.
+- Order status compared emails with Unicode case folding, which made a few non-ASCII characters (the Kelvin sign) equal to ASCII letters. Emails now match on ASCII case only, as Emporiqa sends them.
+
+### Upgrade notes
+- Run `bin/magento setup:upgrade`, then `bin/magento setup:di:compile` (production mode, or wherever `generated/metadata` exists: a class takes a new constructor argument) and `setup:static-content:deploy` in production mode, then `bin/magento cache:flush`. Nothing is migrated.
+- Emporiqa calls `orders_by_email` only from a module that reports 1.5.0 or later, and only for stores whose owner switched it on in Emporiqa. If a firewall only lets certain `/rest/` paths through, `/rest/V1/emporiqa/action/` already covers it.
+- The module adds no index for `orders_by_email`. On a shop with hundreds of thousands of orders in two years, add the one on `sales_order.customer_email` that the README describes ("An index for shops with many orders").
+
 ## [1.4.4] - 2026-11-09
 
 ### Added

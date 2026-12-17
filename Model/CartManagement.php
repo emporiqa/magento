@@ -390,10 +390,20 @@ class CartManagement implements CartManagementInterface
         }
     }
 
+    /**
+     * The base image, then the small image, then the thumbnail.
+     *
+     * A quote loaded on a later request loads only the product attributes of
+     * Magento's `quote_item` group, which has small_image and thumbnail but
+     * not image; only an item added in this request has its base image.
+     */
     private function getProductImageUrl(Product $product): ?string
     {
-        $image = $product->getImage();
-        if ($image && $image !== 'no_selection') {
+        foreach (['image', 'small_image', 'thumbnail'] as $attribute) {
+            $image = $product->getData($attribute);
+            if (!is_string($image) || $image === '' || $image === 'no_selection') {
+                continue;
+            }
             try {
                 $store = $this->storeManager->getStore();
                 $baseUrl = $store->getBaseUrl(\Magento\Framework\UrlInterface::URL_TYPE_MEDIA);

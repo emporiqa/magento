@@ -164,4 +164,74 @@ class RequestGuardTest extends TestCase
     {
         $this->assertSame('store', $this->guard(true)->customerInfoLimitHit(77)['scope']);
     }
+
+    public function testOrdersByEmailTenPerEmailCaseAsideThenScopeValue(): void
+    {
+        $guard = $this->guard();
+        $now = 1_800_000_000;
+        for ($i = 0; $i < RequestGuard::ORDERS_BY_EMAIL_PER_EMAIL; $i++) {
+            $this->assertNull($guard->ordersByEmailLimitHit($i % 2 ? 'jane@example.com' : ' Jane@Example.COM ', $now));
+        }
+
+        $hit = $guard->ordersByEmailLimitHit('JANE@example.com', $now);
+
+        $this->assertSame('value', $hit['scope']);
+        $this->assertGreaterThan(0, $hit['retry_after']);
+        $this->assertNull($guard->ordersByEmailLimitHit('john@example.com', $now));
+        $this->assertSame(10, RequestGuard::ORDERS_BY_EMAIL_PER_EMAIL);
+    }
+
+    public function testOrdersByEmailHasItsOwnBucketsBesideOrderStatus(): void
+    {
+        $guard = $this->guard();
+        $now = 1_800_000_000;
+        for ($i = 0; $i < RequestGuard::RATE_PER_VALUE; $i++) {
+            $guard->rateLimitHit('n' . $i, 'jane@example.com', $now);
+        }
+        $this->assertSame('value', $guard->rateLimitHit('n-x', 'jane@example.com', $now)['scope']);
+
+        // An email at the Order status ceiling still gets its orders listed.
+        $this->assertNull($guard->ordersByEmailLimitHit('jane@example.com', $now));
+    }
+
+    public function testOrdersByEmailStoreCeiling(): void
+    {
+        $guard = $this->guard();
+        $now = 1_800_000_000;
+        for ($i = 0; $i < RequestGuard::ORDERS_BY_EMAIL_PER_STORE; $i++) {
+            $guard->ordersByEmailLimitHit('c' . $i . '@example.com', $now);
+        }
+
+        $this->assertSame('store', $guard->ordersByEmailLimitHit('fresh@example.com', $now)['scope']);
+        $this->assertSame(300, RequestGuard::ORDERS_BY_EMAIL_PER_STORE);
+    }
+
+    public function testOrdersByEmailLimitFailsClosed(): void
+    {
+        $this->assertSame('store', $this->guard(true)->ordersByEmailLimitHit('jane@example.com')['scope']);
+    }
+
+    public function testAnEmailOnTheStoreDomainIsAValueNotTheStoreCeiling(): void
+    {
+        $guard = $this->guard();
+        $now = 1_800_000_000;
+        for ($i = 0; $i < RequestGuard::ORDERS_BY_EMAIL_PER_EMAIL; $i++) {
+            $guard->ordersByEmailLimitHit('jane@shop.store', $now);
+        }
+
+        $this->assertSame('value', $guard->ordersByEmailLimitHit('jane@shop.store', $now)['scope']);
+    }
+
+    public function testAValueEndingInColonStoreIsStillAValue(): void
+    {
+        $guard = $this->guard();
+        $now = 1_800_000_000;
+        for ($i = 0; $i < RequestGuard::ORDERS_BY_EMAIL_PER_EMAIL; $i++) {
+            $guard->ordersByEmailLimitHit('x:store', $now);
+            $guard->rateLimitHit('n:store', '', $now);
+        }
+
+        $this->assertSame('value', $guard->ordersByEmailLimitHit('x:store', $now)['scope']);
+        $this->assertSame('value', $guard->rateLimitHit('n:store', '', $now)['scope']);
+    }
 }

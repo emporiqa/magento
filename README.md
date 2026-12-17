@@ -1,13 +1,13 @@
 # Emporiqa: AI Chatbot for Magento 2
 
-The [Emporiqa](https://emporiqa.com) AI shop assistant for Magento 2 (Open Source and Adobe Commerce) reads the question your search bar cannot: say a shopper types something like "waterproof, under $150, in stock in my size", and your search returns 200 results with none of them matching. It handles sales and support, in the chat on your shop and in your shop's customer emails, working with your team: a person can take over any chat. Before the purchase, shoppers describe what they need or upload a photo, and it finds matching products from your catalog, compares them and adds them to the cart. After it, it answers questions from your CMS pages and tells customers where their order is. A signed-in customer sees their own prices, as your shop calculates them, and is greeted by name. When a shopper needs a person, your team takes over the chat. It answers in 65 languages. Customer emails: connect your shop's mailbox (Gmail, Google Workspace, Microsoft 365, Outlook.com, IONOS, Strato, OVHcloud or any IMAP mailbox) and Emporiqa drafts each reply from your catalog and pages, in the customer's language. Order details in drafts, and automatic replies, work on Gmail, Google Workspace and Microsoft (Outlook.com and Microsoft 365). Automatic replies are off until you switch them on. They cover only topics your team has already answered many times without changing the draft, and each waits 10 minutes so anyone can stop it. Every other reply is a draft your team checks and sends from your own address. Emporiqa never refunds, cancels or changes an order. This module syncs your product catalog and CMS pages to Emporiqa, embeds the chat widget on your storefront, and exposes endpoints for in-chat cart operations and order status lookups.
+The [Emporiqa](https://emporiqa.com) AI shop assistant for Magento 2 (Open Source and Adobe Commerce) handles sales and support, in the chat on your shop and in your shop's customer emails, working with your team: a person can take over any chat, and your team answers chats and customer emails from your Emporiqa dashboard, where the team inbox and every team member are included. Before the purchase, shoppers describe what they need or upload a photo, and it finds matching products from your catalog, compares them and adds them to the cart. A shopper who types "waterproof, under $150, in stock in my size" gets only the products that match. After the purchase, it answers questions from your CMS pages and tells customers where their order is. A signed-in customer sees their own prices, as your shop calculates them, and is greeted by name. It answers in 65 languages. Customer emails: connect your shop's mailbox (Gmail, Google Workspace, Microsoft 365, Outlook.com, IONOS, Strato, OVHcloud or any IMAP mailbox) and Emporiqa drafts each reply from your catalog and pages, in the customer's language. Order details in drafts, and automatic replies, work on Gmail, Google Workspace and Microsoft (Outlook.com and Microsoft 365). Automatic replies are off until you switch them on. They cover only topics your team has already answered many times without changing the draft, and each waits 10 minutes so anyone can stop it. Every other reply is a draft your team checks and sends from your own address. Emporiqa never refunds, cancels or changes an order. WhatsApp, Telegram, Messenger and Instagram: connect your shop's own WhatsApp Business number (through Meta's sign-in, with no separate WhatsApp provider), your Telegram bot, your Facebook Page and its linked Instagram professional account in your Emporiqa dashboard, and the same AI shop assistant answers customers there from your catalog and pages, with product cards and reply buttons; your team takes over any of those conversations in the same dashboard ([WhatsApp](https://emporiqa.com/whatsapp-chatbot/), [all messaging apps](https://emporiqa.com/messaging-apps/)). The mailbox and the messaging apps are connected in Emporiqa, not in this module. This module syncs your product catalog and CMS pages to Emporiqa, embeds the chat widget on your storefront, and exposes endpoints for in-chat cart operations and order status lookups.
 
 [![Emporiqa chat on the demo store, answering which headphones are better for long flights, the Sony WH-1000XM5 or the Sennheiser Momentum 4: it picks the Sennheiser for its 60-hour ANC battery, offers to add it to the cart, and shows a comparison table of both with photo, price, brand and battery, above a message box with a photo button and a voice button](docs/images/lead-answer.webp)](https://demo.emporiqa.com)
 
 - **Integration overview**: [emporiqa.com/integrations/magento/](https://emporiqa.com/integrations/magento/)
 - **Full documentation**: [emporiqa.com/docs/magento/](https://emporiqa.com/docs/magento/) (architecture, webhook payload reference, CLI commands, sync sessions, plugin and DI customization, troubleshooting)
-- **Features**: [emporiqa.com/features/](https://emporiqa.com/features/) · **FAQ**: [emporiqa.com/faq/](https://emporiqa.com/faq/) · **Pricing**: [emporiqa.com/pricing/](https://emporiqa.com/pricing/)
-- **Live demo**: [demo.emporiqa.com](https://demo.emporiqa.com) and a [30-second video](https://www.youtube.com/watch?v=y7ARSIUxuXI). That demo sells electronics; on your shop the chat works from your own catalog, so a cosmetics shop's "fragrance-free moisturiser for sensitive skin" finds that shop's creams.
+- **Features**: [emporiqa.com/features/](https://emporiqa.com/features/) · **FAQ**: [emporiqa.com/faq/](https://emporiqa.com/faq/) · **Pricing**: [emporiqa.com/pricing/](https://emporiqa.com/pricing/?utm_source=magento&utm_medium=readme)
+- **Live demo**: [demo.emporiqa.com](https://demo.emporiqa.com) and the [product tour, with chapters](https://emporiqa.com/tour/?utm_source=magento&utm_medium=readme). That demo sells electronics; on your shop the chat works from your own catalog, so a cosmetics shop's "fragrance-free moisturiser for sensitive skin" finds that shop's creams.
 - **Put the chat on your pages**: copy a question link, a chat link or a chat page from the configuration page into your CMS pages, blocks and product descriptions (see [Open the chat from your pages](#open-the-chat-from-your-pages))
 
 ## Requirements
@@ -15,13 +15,13 @@ The [Emporiqa](https://emporiqa.com) AI shop assistant for Magento 2 (Open Sourc
 - Magento 2.4.4+ (Open Source or Adobe Commerce). Tested on 2.4.4-p13 with PHP 8.1 and on 2.4.9 with PHP 8.4
 - PHP 8.1+
 - Magento's MySQL message queue (the default `db` connection) with cron or running queue consumers. The Emporiqa topics must stay on `db` even if other topics use RabbitMQ
-- An [Emporiqa account](https://emporiqa.com/platform/create-store/). Sign up with no card; $25 of signup credit (~100 free conversations) auto-applied
+- An [Emporiqa account](https://emporiqa.com/platform/create-store/), a paid service (see [Pricing](#pricing)). Every store starts with free credit, and no card is needed to sign up
 
 ## Installation
 
 ### Via the Adobe Commerce Marketplace (recommended)
 
-1. Get the module from the [Adobe Commerce Marketplace](https://commercemarketplace.adobe.com/emporiqa-module-chat-assistant.html). The module itself is free; Adobe still puts free extensions through a $0.00 checkout so the listing is attached to your account.
+1. Get the module from the [Adobe Commerce Marketplace](https://commercemarketplace.adobe.com/emporiqa-module-chat-assistant.html). The module itself is free; Adobe still puts free extensions through a checkout at no charge so the listing is attached to your account.
 2. Make sure your [marketplace access keys](https://experienceleague.adobe.com/docs/commerce-operations/installation-guide/prerequisites/authentication-keys.html) are configured in `auth.json`.
 3. Install and enable:
 
@@ -45,13 +45,13 @@ To remove a module installed with Composer and everything it stored (its setting
 ### Connect and sync
 
 1. Click **Emporiqa** in the admin sidebar. The **Sync Dashboard** opens with a Welcome card asking for two settings: **Store views to sync** (the chat shows on the views you pick, each in its own language, once you press Go live) and **Brand attribute** (the product attribute holding the brand or manufacturer, used for "a Bosch dishwasher" style queries; leave on **None** if your catalog has no brand concept).
-2. Click **Connect to Emporiqa**. A new tab opens on emporiqa.com. Create a free account (no card required, $25 of signup credit) or sign in if you already have one, then pick the store you want to connect. You land back in Magento with your Store ID and Connection Secret already saved.
+2. Click **Connect to Emporiqa**. A new tab opens on emporiqa.com. Create a free account (no card required, free credit to start) or sign in if you already have one, then pick the store you want to connect. You land back in Magento with your Store ID and Connection Secret already saved.
 3. On the Sync Dashboard, click **Send my catalog**. Products and CMS pages flow through in the background with live progress.
 4. When the sync is done, test the chat in your Emporiqa dashboard and press **Go live**. Shoppers see nothing until you do.
 
-**Set it up from Claude or ChatGPT:** connect your assistant and it creates your store, sets up the chat and walks you through the install ([emporiqa.com/docs/ai-assistants/](https://emporiqa.com/docs/ai-assistants/)). You install the module and press Go live yourself.
+**Set it up and run it from Claude or ChatGPT:** connect Claude, ChatGPT (as a custom connector) or any app that supports MCP connectors, and it creates your store, sets up the chat and walks you through the install. Later it tells you how each store is doing, who is waiting for your team and what customers emailed, and changes your settings; nothing on a live store changes before your yes ([Claude and ChatGPT connector](https://emporiqa.com/claude-chatgpt-connector/), [how to connect it](https://emporiqa.com/docs/ai-assistants/)). You install the module and press Go live yourself.
 
-**Prefer to paste credentials yourself?** Open **Stores > Configuration > Emporiqa > Chat Assistant** and expand **Manual credentials (advanced)**. Paste a **Store ID** and **Connection Secret** from your Emporiqa dashboard under **Settings > Integration > Integration overview**. Use this path when the one-click handshake cannot finish (corporate proxy, no outbound HTTPS from the admin, or restoring a backup). Both flows reach the same place.
+**Prefer to paste credentials yourself?** Open **Stores > Configuration > Emporiqa > Chat Assistant** and expand **Manual credentials (advanced)**. Paste a **Store ID** and **Connection Secret** from your Emporiqa dashboard under **Settings > Integration > Integration overview**. Use this path when the one-click handshake cannot finish (corporate proxy, no outbound HTTPS from the admin, or restoring a backup). Either way, the module ends up with a Store ID and Connection Secret saved.
 
 For "Where is my order?", add the **Order status** rule in Emporiqa (**Settings > Rules**, or **Open in Emporiqa** under **Ready-made rules** on the configuration page). If Emporiqa asks for the address, copy the **Order status address** shown under **Ready-made rules** into the rule. A shopper signed in to your shop gives only the order number. The other ready-made rules in **Settings > Rules** pass returns, cancellations, order changes, quotes and invoice requests to your team by email.
 
@@ -222,7 +222,7 @@ X-Emporiqa-Form-Key: <value of the form_key cookie>
 
 ## Order status rule
 
-`POST /rest/V1/emporiqa/action/orderstatus` (and `/rest/V1/emporiqa/action/verify` for the address check), on Magento's REST API, so it answers where Magento's storefront is switched off too. The base, `rest/V1/emporiqa/action/` on the default store view's secure link address (without a store code), is the **Order status address** on the configuration page and is sent to Emporiqa at connect. The module answers these routes itself, so the signed body and its signature header reach Emporiqa exactly as signed. The storefront routes of 1.4.0 (`/emporiqa/action/orderstatus`, `/verify`, `/customerprices`, and `/customerinfo` since 1.4.2) still answer, for stores whose rule was set up with them; reconnecting moves the store to the REST address. Requests are signed with per-purpose keys derived from the connection secret (`X-Emporiqa-Action-Signature`, valid for 5 minutes, either secret accepted while you change it) and every answer is signed back (`X-Emporiqa-Response-Signature`). Only orders of the enabled store views are found; a guest gives the order's email, a signed-in customer only the order number. An unknown order and a wrong email get the same `not_found`. Lookups are limited per order number and per email (10 per 10 minutes) and per store (300), and a repeated `request_id` gets the same answer for 10 minutes.
+`POST /rest/V1/emporiqa/action/orderstatus` (and `/rest/V1/emporiqa/action/verify` for the address check), on Magento's REST API, so it answers where Magento's storefront is switched off too. The base, `rest/V1/emporiqa/action/` on the default store view's secure link address (without a store code), is the **Order status address** on the configuration page and is sent to Emporiqa at connect. The module answers these routes itself, so the signed body and its signature header reach Emporiqa exactly as signed. The storefront routes of 1.4.0 (`/emporiqa/action/orderstatus`, `/verify`, `/customerprices`, `/customerinfo` since 1.4.2 and `/ordersbyemail` since 1.5.0) still answer, for stores whose rule was set up with them; reconnecting moves the store to the REST address. Requests are signed with per-purpose keys derived from the connection secret (`X-Emporiqa-Action-Signature`, valid for 5 minutes, either secret accepted while you change it) and every answer is signed back (`X-Emporiqa-Response-Signature`, with the module version in `X-Emporiqa-Plugin-Version`). Only orders of the enabled store views are found; a guest gives the order's email, a signed-in customer only the order number. An unknown order and a wrong email get the same `not_found`. Lookups are limited per order number and per email (10 per 10 minutes) and per store (300), and a repeated `request_id` gets the same answer for 10 minutes.
 
 A found order answers with its status (`status_code`, `status_label`, `placed_at`, `tracking`) and its contents: `order_number`, `customer_name`, `currency`, `items` (up to 50: `name`, `sku`, `quantity`, `unit_price`, `total_price`, `variant` such as "Blue / XL"), `totals` (`subtotal`, `shipping`, `tax`, `discount` as a positive amount taken off, `total`), `payment_method`, `payment_status` (read from the paid and refunded amounts: paid, partially paid, pending, refunded, partially refunded), `shipping_method`, `shipping_address` and `billing_address` (`name`, `company`, `address1`, `address2`, `postcode`, `city`, `region`, `country` as an ISO code, `phone`). Amounts are numbers in the order's currency, with or without tax as the store view's sales display shows them (Stores > Configuration > Sales > Tax > Orders, Invoices, Credit Memos Display Settings); `tax` is informational and already in `total` when prices include tax. Keys the order has no value for are left out (a virtual order has no shipping keys). The customer's email and any customer or internal id are never sent back. Magento has no order fees, delivery time or expected delivery date of its own, so `fees`, `delivery_time` and `estimated_delivery` are not sent.
 
@@ -260,6 +260,36 @@ public function execute(\Magento\Framework\Event\Observer $observer): void
     $transport->setData('data', $data);
 }
 ```
+
+## Orders by email action
+
+`POST /rest/V1/emporiqa/action/ordersbyemail` (also `/emporiqa/action/ordersbyemail` on the storefront), signed and replayed like customer info, so your team sees a customer's orders next to their email in Emporiqa. Emporiqa calls it only when the store's owner has switched it on there. The request names one email address (`email`), the earliest date (`placed_after`, `YYYY-MM-DD`; anything more than two years back counts as two years) and how many orders (`limit`, 1 to 10, 10 when absent); without an email or a date it is `rejected` (`missing_field`), and a malformed one is `rejected` (`invalid_field`).
+
+It answers `orders`: up to 10 orders placed with that address in the enabled store views since that date, newest first, guest and account orders alike, each with `order_number`, `placed_at`, `status_code`, `status_label`, `total` and `currency` as in customer info; `not_found` when there are none. These are exactly the orders Order status opens with that email: the order's email must equal the address, case aside, never a partial match, and `%` or `_` in it are plain characters. Nothing else is sent: no name, address, customer ID or the email itself, and there is no event to add fields. Limited per email (10 per 10 minutes) and per store (300), counted apart from Order status.
+
+### An index for shops with many orders
+
+Magento 2.4.9 and earlier have no index on the order's email, so each lookup reads the orders of the last two years one by one. With a few thousand orders that takes milliseconds. Once those two years run into the hundreds of thousands of orders, or the lookup shows up in your slow query log, add the index yourself. The module does not add it: `sales_order` is your busiest table, and when and how it changes is for you or your agency to decide.
+
+In a module of your own, declare it in `etc/db_schema.xml` and run `bin/magento setup:upgrade`:
+
+```xml
+<table name="sales_order" resource="sales">
+    <index referenceId="SALES_ORDER_CUSTOMER_EMAIL_CUSTOMER_IS_GUEST_STORE_ID" indexType="btree">
+        <column name="customer_email"/>
+        <column name="customer_is_guest"/>
+        <column name="store_id"/>
+    </index>
+</table>
+```
+
+Add the same name under `sales_order` > `index` in that module's `etc/db_schema_whitelist.json` (or generate it with `bin/magento setup:db-declaration:generate-whitelist --module-name=Vendor_Module`). Without a module, run the plain SQL (with your table prefix, if you use one); `setup:upgrade` leaves an index it did not declare alone:
+
+```sql
+ALTER TABLE sales_order ADD INDEX SALES_ORDER_CUSTOMER_EMAIL_CUSTOMER_IS_GUEST_STORE_ID (customer_email, customer_is_guest, store_id);
+```
+
+MySQL 5.6 and later and MariaDB build it while orders keep coming in, but on a large table it takes a while: run it at a quiet hour. Uninstalling this module leaves the index in place.
 
 ## Widget
 
@@ -301,7 +331,7 @@ Some stores keep Magento for the catalog and orders but show shoppers a separate
 
 ## Pricing
 
-The module is free. Emporiqa is pay-as-you-go: $0.25 per conversation and $0.15 per AI-drafted email reply you send. New accounts get $25 of signup credit (about 100 conversations, once), no card required at signup. You set a monthly limit on the billing page ($199 for new stores, lower it any time): a ceiling, not a charge, which you can also raise or clear. At the limit the chat is hidden from your shop and charging stops. No seat fees, and AI model costs are included. Voice mode (the shopper speaks and hears the answer read aloud) is optional and off by default: a conversation where the shopper speaks costs $0.15 more, charged once, and counts toward that limit. Prices exclude VAT. Enterprise option for catalogs over 100,000 products. Full pricing at [emporiqa.com/pricing/](https://emporiqa.com/pricing/).
+The module is free. Emporiqa is a paid service: every store starts with free credit, and no card is needed to sign up. Your team's inbox and every team member are included, with no seat fees. Pricing: [emporiqa.com/pricing/](https://emporiqa.com/pricing/?utm_source=magento&utm_medium=readme)
 
 Emporiqa also works with WooCommerce, PrestaShop, Drupal Commerce, Sylius, and Shopware 6, and with any store through the webhook API. One account and dashboard runs across all of them.
 

@@ -340,4 +340,48 @@ class CartManagementTest extends TestCase
 
         $this->assertSame('https://www.shop.test/blue-chair', $cart['items'][0]['product_url']);
     }
+
+    /**
+     * @dataProvider imageCases
+     */
+    public function testCartItemImageFallsBackToTheImagesAQuoteLoads(array $data, ?string $expected): void
+    {
+        $product = $this->createMock(Product::class);
+        $product->method('getData')->willReturnCallback(fn ($key = '') => $data[$key] ?? null);
+        $item = $this->getMockBuilder(\Magento\Quote\Model\Quote\Item::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['getProduct', 'getChildren', 'getPrice', 'getQty', 'getName'])
+            ->addMethods(['getProductId'])
+            ->getMock();
+        $item->method('getProduct')->willReturn($product);
+        $item->method('getProductId')->willReturn(7);
+        $item->method('getQty')->willReturn(1);
+        $this->items = [$item];
+
+        $cart = $this->cartManagement->getCart()['cart'];
+
+        $this->assertSame($expected, $cart['items'][0]['image_url']);
+    }
+
+    public static function imageCases(): array
+    {
+        return [
+            'base image, freshly added item' => [
+                ['image' => '/b/a/base.jpg', 'small_image' => '/s/m/small.jpg', 'thumbnail' => '/t/h/thumb.jpg'],
+                'catalog/product/b/a/base.jpg',
+            ],
+            'reloaded quote: small image' => [
+                ['small_image' => '/s/m/small.jpg', 'thumbnail' => '/t/h/thumb.jpg'],
+                'catalog/product/s/m/small.jpg',
+            ],
+            'reloaded quote: only a thumbnail' => [
+                ['small_image' => 'no_selection', 'thumbnail' => '/t/h/thumb.jpg'],
+                'catalog/product/t/h/thumb.jpg',
+            ],
+            'no image at all' => [
+                ['image' => 'no_selection', 'small_image' => '', 'thumbnail' => 'no_selection'],
+                null,
+            ],
+        ];
+    }
 }

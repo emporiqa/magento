@@ -7,11 +7,13 @@ namespace Emporiqa\ChatAssistant\Test\Unit\Model\Actions;
 use Emporiqa\ChatAssistant\Model\Actions\ActionEndpoint;
 use Emporiqa\ChatAssistant\Model\Actions\CustomerInfo;
 use Emporiqa\ChatAssistant\Model\Actions\CustomerPrices;
+use Emporiqa\ChatAssistant\Model\Actions\OrdersByEmail;
 use Emporiqa\ChatAssistant\Model\Actions\OrderStatus;
 use Emporiqa\ChatAssistant\Model\Actions\RequestGuard;
 use Emporiqa\ChatAssistant\Model\Actions\RestRequestProcessor;
 use Emporiqa\ChatAssistant\Model\Config;
 use Emporiqa\ChatAssistant\Model\ConnectService;
+use Emporiqa\ChatAssistant\Model\ModuleVersion;
 use Emporiqa\ChatAssistant\Model\Signature;
 use Magento\Framework\App\State;
 use Magento\Framework\Webapi\ErrorProcessor;
@@ -36,6 +38,8 @@ class RestRequestProcessorTest extends TestCase
 
     private OrderStatus $orderStatus;
     private CustomerInfo $customerInfo;
+    /** @var OrdersByEmail */
+    private OrdersByEmail $ordersByEmail;
     private Response $response;
     private RestRequestProcessor $processor;
 
@@ -46,6 +50,7 @@ class RestRequestProcessorTest extends TestCase
         $config->method('getStoreId')->willReturn(self::STORE);
         $this->orderStatus = $this->createMock(OrderStatus::class);
         $this->customerInfo = $this->createMock(CustomerInfo::class);
+        $this->ordersByEmail = $this->createMock(OrdersByEmail::class);
         $guard = $this->createMock(RequestGuard::class);
         $endpoint = new ActionEndpoint(
             $config,
@@ -53,6 +58,7 @@ class RestRequestProcessorTest extends TestCase
             $this->orderStatus,
             $this->createMock(CustomerPrices::class),
             $this->customerInfo,
+            $this->ordersByEmail,
             $guard,
             $this->createMock(LoggerInterface::class),
         );
@@ -155,6 +161,46 @@ class RestRequestProcessorTest extends TestCase
         ));
     }
 
+    public function testOrdersByEmailBodyAndSignatureLeaveByteForByte(): void
+    {
+        $this->ordersByEmail->method('handle')->willReturn([
+            'status' => 'found',
+            'data' => ['orders' => [[
+                'order_number' => '000000042',
+                'placed_at' => '2026-10-01T08:30:00+00:00',
+                'status_code' => 'shipped',
+                'status_label' => 'Versandt – ✓',
+                'total' => 59.9,
+                'currency' => 'EUR',
+            ]]],
+        ]);
+        $body = '{"rule":"orders_by_email","request_id":"o-9","email":"zoe@example.com","limit":10,'
+            . '"placed_after":"2024-12-10"}';
+
+        $request = $this->request('/V1/emporiqa/action/ordersbyemail', $body, $this->sign($body));
+        $this->assertTrue($this->processor->canProcess($request));
+        $this->processor->process($request);
+        $sent = $this->sent();
+
+        $this->assertSame(
+            '{"status":"found","data":{"orders":[{"order_number":"000000042","placed_at":"2026-10-01T08:30:00+00:00",'
+            . '"status_code":"shipped","status_label":"Versandt – ✓","total":59.9,"currency":"EUR"}]}}',
+            $sent
+        );
+        $this->assertSame(200, $this->response->getHttpResponseCode());
+        $this->assertSame('ok', Signature::verifyHeader(
+            $this->response->getHeader('X-Emporiqa-Response-Signature')->getFieldValue(),
+            'o-9.' . $sent,
+            self::SECRET,
+            self::STORE,
+            Signature::LABEL_RESPONSE
+        ));
+        $this->assertSame(
+            ModuleVersion::HEADER_VALUE,
+            $this->response->getHeader('X-Emporiqa-Plugin-Version')->getFieldValue()
+        );
+    }
+
     public function testVerifyChallengeIsAnsweredAndSigned(): void
     {
         $challenge = str_repeat('ab', 32);
@@ -172,6 +218,11 @@ class RestRequestProcessorTest extends TestCase
             self::STORE,
             Signature::LABEL_RESPONSE
         ));
+        // Emporiqa's "Check again" reads the module version from this signed verify.
+        $this->assertSame(
+            ModuleVersion::HEADER_VALUE,
+            $this->response->getHeader('X-Emporiqa-Plugin-Version')->getFieldValue()
+        );
     }
 
     public function testAWrongSignatureIsRefusedBeforeAnyLookup(): void
@@ -184,6 +235,7 @@ class RestRequestProcessorTest extends TestCase
         $this->assertSame(401, $this->response->getHttpResponseCode());
         $this->assertSame('{"status":"error","message_code":"signature"}', $this->sent());
         $this->assertFalse($this->response->getHeader('X-Emporiqa-Response-Signature'));
+        $this->assertFalse($this->response->getHeader('X-Emporiqa-Plugin-Version'));
     }
 
     public function testGetAnswers405LikeTheStorefrontController(): void
@@ -209,6 +261,7 @@ class RestRequestProcessorTest extends TestCase
             'order status' => ['/V1/emporiqa/action/orderstatus', true],
             'customer prices' => ['/V1/emporiqa/action/customerprices', true],
             'customer info' => ['/V1/emporiqa/action/customerinfo', true],
+            'orders by email' => ['/V1/emporiqa/action/ordersbyemail', true],
             'trailing slash' => ['/V1/emporiqa/action/orderstatus/', true],
             'cart' => ['/V1/emporiqa/cart', false],
             'unknown action' => ['/V1/emporiqa/action/other', false],

@@ -131,9 +131,27 @@ class OrderStatus
                 && !$order->getCustomerIsGuest()
                 && (int) $order->getCustomerId() === $customerId;
         }
+
+        return self::emailMatches($order, $email);
+    }
+
+    /**
+     * The proof an email gives: the order's email, case aside, exactly.
+     *
+     * The orders_by_email action lists only orders that pass it, so each opens here.
+     * ASCII case only: a request email is ASCII once validated, and
+     * mb_strtolower would make the Kelvin sign equal to "k".
+     *
+     * @param Order $order
+     * @param string $email
+     * @return bool
+     */
+    public static function emailMatches(Order $order, string $email): bool
+    {
         $orderEmail = (string) $order->getCustomerEmail();
 
-        return $orderEmail !== '' && hash_equals(mb_strtolower($orderEmail), mb_strtolower($email));
+        return $orderEmail !== '' && $email !== ''
+            && hash_equals(strtolower($orderEmail), strtolower($email));
     }
 
     /**

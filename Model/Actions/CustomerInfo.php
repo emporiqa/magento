@@ -83,7 +83,7 @@ class CustomerInfo
         $orders = $this->orders($customerId, array_keys($storeIds));
         $data = [
             'customer' => $this->customerData($customer),
-            'orders' => array_map(fn (Order $order) => $this->orderData($order), $orders),
+            'orders' => array_map(fn (Order $order) => self::orderSummary($order), $orders),
         ];
 
         // Built first, so an observer can change or remove any key and add
@@ -197,9 +197,11 @@ class CustomerInfo
     }
 
     /**
+     * One order as customer_info and orders_by_email list it.
+     *
      * @return array<string, mixed>
      */
-    private function orderData(Order $order): array
+    public static function orderSummary(Order $order): array
     {
         $data = [
             'order_number' => (string) $order->getIncrementId(),

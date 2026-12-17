@@ -41,6 +41,14 @@ class RequestGuard
 
     public const INFO_PER_STORE = 600;
 
+    /** orders_by_email: the order-status ceilings, in buckets of its own. */
+    public const ORDERS_BY_EMAIL_PER_EMAIL = 10;
+
+    public const ORDERS_BY_EMAIL_PER_STORE = 300;
+
+    /** The store ceilings; every other bucket is one value's. */
+    private const STORE_BUCKETS = ['store', 'prices:store', 'info:store', 'orders_by_email:store'];
+
     public function __construct(
         private ResourceConnection $resource,
     ) {}
@@ -96,6 +104,26 @@ class RequestGuard
     }
 
     /**
+     * Count an orders_by_email call against its email (10 per 10 minutes,
+     * case aside) and the store (300), apart from Order status. Same answer
+     * shape and fail-closed rule as rateLimitHit().
+     *
+     * @param string $email
+     * @param int|null $now
+     * @return array{scope: string, retry_after: int}|null
+     */
+    public function ordersByEmailLimitHit(string $email, ?int $now = null): ?array
+    {
+        $buckets = ['orders_by_email:store' => self::ORDERS_BY_EMAIL_PER_STORE];
+        $email = mb_strtolower(trim($email));
+        if ($email !== '') {
+            $buckets['orders_by_email:email:' . $email] = self::ORDERS_BY_EMAIL_PER_EMAIL;
+        }
+
+        return $this->hit($buckets, $now ?? time());
+    }
+
+    /**
      * @return array{scope: string, retry_after: int}|null
      */
     private function customerLimitHit(
@@ -114,7 +142,7 @@ class RequestGuard
     }
 
     /**
-     * @param array<string, int> $buckets bucket name => limit; names ending in "store" are the store ceiling
+     * @param array<string, int> $buckets bucket name => limit; STORE_BUCKETS are the store ceiling
      * @return array{scope: string, retry_after: int}|null
      */
     private function hit(array $buckets, int $now): ?array
@@ -134,7 +162,8 @@ class RequestGuard
                 $hits = (int) $connection->fetchOne(
                     $connection->select()->from($table, ['hits'])->where('bucket_hash = ?', $hash)
                 );
-                $isStore = str_ends_with($bucket, 'store');
+                // Named, not matched by suffix: a value's bucket can end in "store".
+                $isStore = in_array($bucket, self::STORE_BUCKETS, true);
                 if ($hits < 1) {
                     $scope = 'store';
                 } elseif ($hits > $limit) {
