@@ -1,6 +1,16 @@
 # Emporiqa: AI Chatbot for Magento 2
 
-The [Emporiqa](https://emporiqa.com) AI shop assistant for Magento 2 (Open Source and Adobe Commerce) handles sales and support, in the chat on your shop and in your shop's customer emails, working with your team: a person can take over any chat, and your team answers chats and customer emails from your Emporiqa dashboard, where the team inbox and every team member are included. Before the purchase, shoppers describe what they need or upload a photo, and it finds matching products from your catalog, compares them and adds them to the cart. A shopper who types "waterproof, under $150, in stock in my size" gets only the products that match. After the purchase, it answers questions from your CMS pages and tells customers where their order is. A signed-in customer sees their own prices, as your shop calculates them, and is greeted by name. It answers in 65 languages. Customer emails: connect your shop's mailbox (Gmail, Google Workspace, Microsoft 365, Outlook.com, IONOS, Strato, OVHcloud or any IMAP mailbox) and Emporiqa drafts each reply from your catalog and pages, in the customer's language. Order details in drafts, and automatic replies, work on Gmail, Google Workspace and Microsoft (Outlook.com and Microsoft 365). Automatic replies are off until you switch them on. They cover only topics your team has already answered many times without changing the draft, and each waits 10 minutes so anyone can stop it. Every other reply is a draft your team checks and sends from your own address. Emporiqa never refunds, cancels or changes an order. WhatsApp, Telegram, Messenger and Instagram: connect your shop's own WhatsApp Business number (through Meta's sign-in, with no separate WhatsApp provider), your Telegram bot, your Facebook Page and its linked Instagram professional account in your Emporiqa dashboard, and the same AI shop assistant answers customers there from your catalog and pages, with product cards and reply buttons; your team takes over any of those conversations in the same dashboard ([WhatsApp](https://emporiqa.com/whatsapp-chatbot/), [all messaging apps](https://emporiqa.com/messaging-apps/)). The mailbox and the messaging apps are connected in Emporiqa, not in this module. This module syncs your product catalog and CMS pages to Emporiqa, embeds the chat widget on your storefront, and exposes endpoints for in-chat cart operations and order status lookups.
+The [Emporiqa](https://emporiqa.com) AI shop assistant and help desk for Magento 2 (Open Source and Adobe Commerce). It answers your customers from your own catalog, in your shop, by email and in messaging apps, and your team steps in when needed.
+
+**On Magento.** Each store view syncs as a language and each website as a channel. Simple, configurable, bundle, grouped, virtual and downloadable products come with live price and stock, MSI salable quantities included. A signed-in customer sees their own customer-group, tier and catalog-rule prices, as your store calculates them, and is greeted by name. It works on Luma and Hyvä.
+
+**The AI shop assistant.** Shoppers describe what they need or upload a photo, and it finds matching products in your catalog, compares them with your prices and stock, recommends one and adds it to the cart. A shopper who types "waterproof, under $150, in stock in my size" gets only the products that match. Checkout stays on your store. After the purchase, it answers from your CMS pages and shows customers where their order is. It answers in 65 languages, and says so when you don't sell something.
+
+**The help desk.** Every chat, customer email and message is in one Emporiqa dashboard, where everyone sees who has which customer. Anyone on your team can take over a chat and hand it back to the AI. The Waiting page lists what needs a person, with a reply target for customer emails. Customers can write on WhatsApp, Messenger, Instagram and Telegram: connect your shop's own WhatsApp Business number (through Meta's sign-in, with no separate WhatsApp provider), your Telegram bot, and your Facebook Page with its linked Instagram professional account in your Emporiqa dashboard, and the same assistant answers there with product cards and reply buttons ([WhatsApp](https://emporiqa.com/whatsapp-chatbot/), [all messaging apps](https://emporiqa.com/messaging-apps/)). For customer emails, connect your shop's mailbox (Gmail, Google Workspace, Microsoft 365, Outlook.com, IONOS, Strato, OVHcloud or any IMAP mailbox) and Emporiqa drafts each reply from your catalog and pages, in the customer's language. Your team checks the draft and sends it from your own address. On Gmail, Google Workspace and Microsoft, once you switch order lookups on, your team also sees the Magento order an email names, and with module 1.5.0 or later that customer's recent orders. Automatic replies work on the same three, are off until you switch them on, cover only topics your team has already answered many times without changing the draft, and each waits 10 minutes so anyone can stop it. Emporiqa never refunds, cancels or changes an order.
+
+Pay per conversation, with unlimited team members and no seat fees. Emporiqa is built and run by Rosel Group LTD, an EU software company in Sofia, Bulgaria, founded by Rosen Hristov, a former agency CTO, and stores its data in Germany.
+
+The mailbox and the messaging apps are connected in Emporiqa, not in this module. This module syncs your product catalog and CMS pages to Emporiqa, embeds the chat widget on your storefront, and exposes endpoints for in-chat cart operations and order status lookups.
 
 [![Emporiqa chat on the demo store, answering which headphones are better for long flights, the Sony WH-1000XM5 or the Sennheiser Momentum 4: it picks the Sennheiser for its 60-hour ANC battery, offers to add it to the cart, and shows a comparison table of both with photo, price, brand and battery, above a message box with a photo button and a voice button](docs/images/lead-answer.webp)](https://demo.emporiqa.com)
 
@@ -15,7 +25,7 @@ The [Emporiqa](https://emporiqa.com) AI shop assistant for Magento 2 (Open Sourc
 - Magento 2.4.4+ (Open Source or Adobe Commerce). Tested on 2.4.4-p13 with PHP 8.1 and on 2.4.9 with PHP 8.4
 - PHP 8.1+
 - Magento's MySQL message queue (the default `db` connection) with cron or running queue consumers. The Emporiqa topics must stay on `db` even if other topics use RabbitMQ
-- An [Emporiqa account](https://emporiqa.com/platform/create-store/), a paid service (see [Pricing](#pricing)). Every store starts with free credit, and no card is needed to sign up
+- An [Emporiqa account](https://emporiqa.com/platform/create-store/), a paid service (see [Pricing](#pricing)). Every store starts with signup credit, and no card is needed to sign up
 
 ## Installation
 
@@ -45,7 +55,7 @@ To remove a module installed with Composer and everything it stored (its setting
 ### Connect and sync
 
 1. Click **Emporiqa** in the admin sidebar. The **Sync Dashboard** opens with a Welcome card asking for two settings: **Store views to sync** (the chat shows on the views you pick, each in its own language, once you press Go live) and **Brand attribute** (the product attribute holding the brand or manufacturer, used for "a Bosch dishwasher" style queries; leave on **None** if your catalog has no brand concept).
-2. Click **Connect to Emporiqa**. A new tab opens on emporiqa.com. Create a free account (no card required, free credit to start) or sign in if you already have one, then pick the store you want to connect. You land back in Magento with your Store ID and Connection Secret already saved.
+2. Click **Connect to Emporiqa**. A new tab opens on emporiqa.com. Create an account (no card required, signup credit to start) or sign in if you already have one, then pick the store you want to connect. You land back in Magento with your Store ID and Connection Secret already saved.
 3. On the Sync Dashboard, click **Send my catalog**. Products and CMS pages flow through in the background with live progress.
 4. When the sync is done, test the chat in your Emporiqa dashboard and press **Go live**. Shoppers see nothing until you do.
 
@@ -331,13 +341,13 @@ Some stores keep Magento for the catalog and orders but show shoppers a separate
 
 ## Pricing
 
-The module is free. Emporiqa is a paid service: every store starts with free credit, and no card is needed to sign up. Your team's inbox and every team member are included, with no seat fees. Pricing: [emporiqa.com/pricing/](https://emporiqa.com/pricing/?utm_source=magento&utm_medium=readme)
+The module is free. Emporiqa is a paid service, billed per conversation with no monthly fee: every store starts with signup credit, and no card is needed to sign up. The help desk is included, with every team member and no seat fees. Pricing: [emporiqa.com/pricing/](https://emporiqa.com/pricing/?utm_source=magento&utm_medium=readme)
 
 Emporiqa also works with WooCommerce, PrestaShop, Drupal Commerce, Sylius, and Shopware 6, and with any store through the webhook API. One account and dashboard runs across all of them.
 
 ## Support
 
-Email support@emporiqa.com, or start from the [Magento documentation](https://emporiqa.com/docs/magento/). Rosen Hristov works with every store himself, before and after the sale.
+Email support@emporiqa.com, or start from the [Magento documentation](https://emporiqa.com/docs/magento/). Emporiqa is built and run by Rosel Group LTD, an EU software company in Sofia, Bulgaria, founded by Rosen Hristov, a former agency CTO. We work with every store ourselves, before and after the sale.
 
 ## License
 
