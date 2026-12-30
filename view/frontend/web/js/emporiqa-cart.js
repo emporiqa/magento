@@ -172,6 +172,7 @@
 
     var response = await postJson(baseUrl + '/update', {
       variation_id: String(variationId),
+      product_id: String(targetItem.product_id || ''),
       quantity: Number(targetItem.quantity) || 1
     });
 
@@ -203,7 +204,8 @@
     }
 
     var response = await postJson(baseUrl + '/remove', {
-      variation_id: String(variationId)
+      variation_id: String(variationId),
+      product_id: String(targetItem.product_id || '')
     });
 
     if (!response.ok) {

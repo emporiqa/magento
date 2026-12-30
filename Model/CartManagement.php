@@ -7,12 +7,15 @@ namespace Emporiqa\ChatAssistant\Model;
 use Emporiqa\ChatAssistant\Api\CartManagementInterface;
 use Magento\Catalog\Model\Product;
 use Magento\Checkout\Model\Session as CheckoutSession;
+use Magento\ConfigurableProduct\Model\Product\Type\Configurable;
 use Magento\ConfigurableProduct\Model\ResourceModel\Product\Type\Configurable as ConfigurableTypeResource;
 use Magento\Framework\App\RequestInterface;
 use Magento\Framework\UrlInterface;
 use Magento\Quote\Api\CartRepositoryInterface;
 use Magento\Quote\Model\Quote;
+use Magento\Quote\Model\Quote\Item as QuoteItem;
 use Magento\Store\Model\StoreManagerInterface;
+use Magento\Tax\Model\Config as TaxConfig;
 use Psr\Log\LoggerInterface;
 
 class CartManagement implements CartManagementInterface
@@ -27,6 +30,7 @@ class CartManagement implements CartManagementInterface
         private ConfigurableTypeResource $configurableTypeResource,
         private StorefrontProducts $storefrontProducts,
         private StorefrontUrl $storefrontUrl,
+        private TaxConfig $taxConfig,
     ) {}
 
     public function getCart(): array
@@ -116,7 +120,11 @@ class CartManagement implements CartManagementInterface
 
         try {
             $quote = $this->checkoutSession->getQuote();
-            $quoteItem = $this->findQuoteItemByProductId($quote, $variationId);
+            $quoteItem = $this->findQuoteItem(
+                $quote,
+                $variationId,
+                $this->extractEntityId($body['product_id'] ?? null)
+            );
 
             if (!$quoteItem) {
                 return ['success' => false, 'error' => 'Item not found in cart'];
@@ -163,7 +171,11 @@ class CartManagement implements CartManagementInterface
 
         try {
             $quote = $this->checkoutSession->getQuote();
-            $quoteItem = $this->findQuoteItemByProductId($quote, $variationId);
+            $quoteItem = $this->findQuoteItem(
+                $quote,
+                $variationId,
+                $this->extractEntityId($body['product_id'] ?? null)
+            );
 
             if (!$quoteItem) {
                 return ['success' => false, 'error' => 'Item not found in cart'];
@@ -305,26 +317,49 @@ class CartManagement implements CartManagementInterface
         return $this->configurableTypeResource->getParentIdsByChild($childId);
     }
 
-    private function findQuoteItemByProductId(Quote $quote, int $productId): ?\Magento\Quote\Model\Quote\Item
+    /**
+     * The one cart line a request means, or null when none or several fit.
+     *
+     * A line fits by its own product or, for a configurable product, by the
+     * chosen variation: a bundle's parts never stand for the bundle. The
+     * product ID tells a configurable product's line from the same variation
+     * added on its own.
+     */
+    private function findQuoteItem(Quote $quote, int $variationId, ?int $productId): ?QuoteItem
     {
-        foreach ($quote->getAllVisibleItems() as $item) {
-            // Check the simple product (for configurable children, check the child)
-            if ((int) $item->getProductId() === $productId) {
-                return $item;
-            }
+        $lines = array_filter(
+            $quote->getAllVisibleItems(),
+            fn (QuoteItem $item) => (int) $item->getProductId() === $variationId
+                || $this->variationId($item) === $variationId
+        );
+        $ofProduct = array_filter($lines, fn (QuoteItem $item) => (int) $item->getProductId() === $productId);
+        $lines = $ofProduct ?: $lines;
 
-            // For configurable items, check child simple products
-            $children = $item->getChildren();
-            if ($children) {
-                foreach ($children as $child) {
-                    if ((int) $child->getProductId() === $productId) {
-                        return $item;
-                    }
-                }
-            }
-        }
+        return count($lines) === 1 ? reset($lines) : null;
+    }
 
-        return null;
+    /**
+     * The chosen variation of a configurable product's line, else the line's own product.
+     */
+    private function variationId(QuoteItem $item): int
+    {
+        $children = $item->getProductType() === Configurable::TYPE_CODE ? $item->getChildren() : [];
+        $child = reset($children);
+
+        return (int) ($child ? $child->getProductId() : $item->getProductId());
+    }
+
+    /**
+     * The price per piece as the cart page shows it, in the cart's currency.
+     * Rounded as Magento does before it multiplies, so price times amount fits.
+     */
+    private function unitPrice(QuoteItem $item, Quote $quote): float
+    {
+        $storeId = $quote->getStoreId();
+        $withTax = $this->taxConfig->displayCartPricesInclTax($storeId)
+            || $this->taxConfig->displayCartPricesBoth($storeId);
+
+        return round((float) ($withTax ? $item->getPriceInclTax() : $item->getCalculationPrice()), 2);
     }
 
     private function formatCart(Quote $quote): array
@@ -344,21 +379,12 @@ class CartManagement implements CartManagementInterface
                 $imageUrl = $this->getProductImageUrl($product);
             }
 
-            $childProductId = $quoteItem->getProductId();
-            $children = $quoteItem->getChildren();
-            if ($children) {
-                foreach ($children as $child) {
-                    $childProductId = $child->getProductId();
-                    break;
-                }
-            }
-
             $items[] = [
                 'product_id' => 'product-' . $quoteItem->getProductId(),
-                'variation_id' => 'variation-' . $childProductId,
+                'variation_id' => 'variation-' . $this->variationId($quoteItem),
                 'name' => $quoteItem->getName(),
                 'quantity' => $qty,
-                'unit_price' => (float) $quoteItem->getPrice(),
+                'unit_price' => $this->unitPrice($quoteItem, $quote),
                 'image_url' => $imageUrl,
                 'product_url' => $product ? $this->storefrontUrl->productUrl($product) : null,
             ];

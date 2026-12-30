@@ -316,6 +316,56 @@ class MessageProcessorTest extends TestCase
         $this->processor->process(SyncMessage::live('products', [9]), 60);
     }
 
+    /**
+     * A delete leaves through another queue, so it can overtake a family that
+     * was built before it. Whatever became of the sending: a request that timed
+     * out may have arrived.
+     *
+     * @dataProvider sentProductMessages
+     */
+    public function testAProductDeletedWhileItsEventsWereOnTheWayIsDeletedAgain(
+        SyncMessage $message,
+        string $outcome
+    ): void {
+        $built = ['events' => [$this->event('product-7'), $this->event('variation-41')], 'failed' => []];
+        $this->eventBuilder->method('buildForLive')->willReturn($built);
+        $this->eventBuilder->method('buildForFullSync')->willReturn($built);
+        $steps = [];
+        $this->eventSender->method('send')->willReturnCallback(function () use (&$steps, $outcome): SendReport {
+            $steps[] = 'sent';
+            return $this->report($outcome);
+        });
+        $this->eventBuilder->method('findDeletedProductIds')->willReturnCallback(function () use (&$steps): array {
+            $steps[] = 'looked';
+            return [41];
+        });
+        $this->publisher->expects($this->once())->method('publishLive')->with('products', [41]);
+
+        $this->processor->process($message, 60);
+
+        $this->assertSame(['sent', 'looked'], $steps);
+    }
+
+    public static function sentProductMessages(): array
+    {
+        return [
+            'live change' => [SyncMessage::live('products', [7]), SendReport::DELIVERED],
+            'live change after a timeout' => [SyncMessage::live('products', [7]), SendReport::FAILED],
+            'full sync' => [SyncMessage::chunk('products', self::SESSION, 3, [7]), SendReport::DELIVERED],
+            'full sync after a timeout' => [SyncMessage::chunk('products', self::SESSION, 3, [7]), SendReport::FAILED],
+        ];
+    }
+
+    public function testAFailedLookForDeletedProductsDoesNotFailTheMessage(): void
+    {
+        $this->builderReturns([$this->event('product-1')]);
+        $this->eventSender->method('send')->willReturn($this->report(SendReport::DELIVERED));
+        $this->eventBuilder->method('findDeletedProductIds')->willThrowException(new \RuntimeException('lost connection'));
+
+        $this->assertNull($this->processor->process($this->chunk(), 60));
+        $this->assertSame([], $this->state['failed_chunks']);
+    }
+
     public function testFinishWithReplacedNonceStandsDown(): void
     {
         $this->runTracker->expects($this->never())->method('getChunkStats');

@@ -40,6 +40,18 @@
         </resources>
     </route>
 
+    <!-- Signed customer token for a storefront Magento does not render; only
+         for the signed-in customer, like /V1/customers/me. -->
+    <route url="/V1/emporiqa/token" method="POST">
+        <service class="Emporiqa\ChatAssistant\Api\CustomerTokenManagementInterface" method="create"/>
+        <resources>
+            <resource ref="self"/>
+        </resources>
+        <data>
+            <parameter name="customerId" force="true">%customer_id%</parameter>
+        </data>
+    </route>
+
     <!-- Ready-made rule actions (Order status, customer prices, customer info, orders by email, verify), signed
          by Emporiqa; answered by Model\Actions\RestRequestProcessor. GET verify
          answers 405, which the admin's storefront check looks for. -->

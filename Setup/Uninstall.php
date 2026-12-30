@@ -46,6 +46,12 @@ class Uninstall implements UninstallInterface
             ['path LIKE ?' => 'emporiqa/%']
         );
 
+        // Otherwise a later install skips the patches and adds no order columns
+        $connection->delete(
+            $setup->getTable('patch_list'),
+            ['patch_name LIKE ?' => 'Emporiqa%ChatAssistant%']
+        );
+
         // Module flags: rules status, delta-sync checkpoint, special price day
         $connection->delete($setup->getTable('flag'), ['flag_code LIKE ?' => 'emporiqa\\_%']);
 

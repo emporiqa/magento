@@ -13,12 +13,22 @@ use Magento\Catalog\Api\ProductRepositoryInterface;
 use Magento\Catalog\Helper\Data as TaxHelper;
 use Magento\Catalog\Model\Product;
 use Magento\Catalog\Model\Product\Attribute\Source\Status;
+use Magento\Catalog\Model\ResourceModel\Attribute as AttributeResource;
 use Magento\Catalog\Model\ResourceModel\Category\CollectionFactory;
+use Magento\Catalog\Model\ResourceModel\Eav\Attribute;
+use Magento\Catalog\Model\ResourceModel\Product as ProductResource;
 use Magento\CatalogInventory\Api\StockRegistryInterface;
 use Magento\CatalogInventory\Api\Data\StockItemInterface;
 use Magento\ConfigurableProduct\Model\Product\Type\Configurable;
 use Emporiqa\ChatAssistant\Model\Inventory\SalableQtyProxy;
 use Magento\Directory\Model\Currency;
+use Magento\Eav\Model\Entity\Attribute\Frontend\Datetime as DatetimeFrontend;
+use Magento\Eav\Model\Entity\Attribute\Frontend\DefaultFrontend;
+use Magento\Framework\App\Area;
+use Magento\Framework\App\State;
+use Magento\Framework\Stdlib\DateTime\TimezoneInterface;
+use Magento\Framework\TestFramework\Unit\Helper\ObjectManager as ObjectManagerHelper;
+use Magento\Framework\Validator\UniversalFactory;
 use Magento\Store\Model\Store;
 use Magento\Store\Model\App\Emulation;
 use Magento\Store\Model\StoreManagerInterface;
@@ -39,6 +49,7 @@ class ProductFormatterTest extends TestCase
     private TaxHelper&MockObject $taxHelper;
     private Configurable&MockObject $configurableType;
     private StorefrontUrl $storefrontUrl;
+    private int $currentStoreId = 1;
 
     protected function setUp(): void
     {
@@ -74,7 +85,12 @@ class ProductFormatterTest extends TestCase
         $store->method('getAvailableCurrencyCodes')->willReturn(['USD']);
         $store->method('getBaseCurrency')->willReturn($baseCurrency);
         $store->method('getWebsiteId')->willReturn('1');
+        $store->method('getId')->willReturnCallback(fn () => $this->currentStoreId);
+        $store->method('getBaseUrl')->willReturnCallback(
+            fn ($type = 'link') => $type === 'media' ? 'https://shop.test/b2b/media/' : 'https://shop.test/b2b/'
+        );
         $this->storeManager->method('getStore')->willReturn($store);
+        $this->storeManager->method('getStores')->willReturn([$store]);
 
         // Tax helper returns same price (no tax difference)
         $this->taxHelper->method('getTaxPrice')->willReturnCallback(
@@ -139,18 +155,17 @@ class ProductFormatterTest extends TestCase
         $this->assertNull($data['parent_sku']);
     }
 
-    public function testFormatForDeletionOnlyHasIdentificationNumber(): void
+    public function testFormatForDeletionOnlyHasIdentificationNumbers(): void
     {
         $product = $this->createSimpleProduct(42, 'Test', 'SKU-42', 10.0, 10.0);
 
         $events = $this->formatter->formatForDeletion($product);
 
-        $this->assertCount(1, $events);
-        $this->assertEquals('product.deleted', $events[0]['type']);
-        $this->assertEquals('product-42', $events[0]['data']['identification_number']);
-        $this->assertArrayNotHasKey('language', $events[0]['data']);
-        $this->assertArrayNotHasKey('channel', $events[0]['data']);
-        $this->assertCount(1, $events[0]['data']);
+        // It may be stored as a variation, and its parent can already be deleted.
+        $this->assertSame([
+            ['type' => 'product.deleted', 'data' => ['identification_number' => 'product-42']],
+            ['type' => 'product.deleted', 'data' => ['identification_number' => 'variation-42']],
+        ], $events);
     }
 
     public function testCategoriesTranslatableSingleLanguage(): void
@@ -888,8 +903,13 @@ class ProductFormatterTest extends TestCase
      * A StorefrontUrl over a frontend URL model that answers with $urlFor,
      * on a store whose admin path is "admin_3k05m86".
      */
-    private function makeStorefrontUrl(callable $urlFor, ?LoggerInterface $logger = null): StorefrontUrl
-    {
+    private function makeStorefrontUrl(
+        callable $urlFor,
+        ?LoggerInterface $logger = null,
+        ?string $storefrontBase = null,
+    ): StorefrontUrl {
+        $scopeConfig = $this->createMock(\Magento\Framework\App\Config\ScopeConfigInterface::class);
+        $scopeConfig->method('getValue')->willReturn($storefrontBase);
         $productUrl = $this->createMock(ProductUrl::class);
         $productUrl->method('getProductUrl')->willReturnCallback($urlFor);
         $frontName = $this->createMock(FrontNameResolver::class);
@@ -899,8 +919,8 @@ class ProductFormatterTest extends TestCase
             $productUrl,
             $frontName,
             $logger ?? $this->logger,
-            $this->createMock(\Magento\Framework\App\Config\ScopeConfigInterface::class),
-            $this->createMock(\Magento\Store\Model\StoreManagerInterface::class),
+            $scopeConfig,
+            $this->storeManager,
         );
     }
 
@@ -1351,10 +1371,15 @@ class ProductFormatterTest extends TestCase
      *
      * @return array<string, array<string, mixed>>
      */
-    private function formatTwoChildConfigurable(int $parentVisibility = 4): array
-    {
+    private function formatTwoChildConfigurable(
+        int $parentVisibility = 4,
+        array $parentAttributes = [],
+        array $parentData = [],
+        ?string $child1Size = null,
+        ?Attribute $sizeAttribute = null,
+    ): array {
         $notVisible = \Magento\Catalog\Model\Product\Visibility::VISIBILITY_NOT_VISIBLE;
-        $child1 = $this->createSimpleProduct(101, 'Child 1', 'SKU-C1', 50.0, 50.0, ['1'], [], $notVisible);
+        $child1 = $this->createSimpleProduct(101, 'Child 1', 'SKU-C1', 50.0, 50.0, ['1'], [], $notVisible, optionTexts: ['size' => $child1Size]);
         $child2 = $this->createSimpleProduct(102, 'Child 2', 'SKU-C2', 60.0, 60.0, ['1'], [], $notVisible);
 
         $typeInstance = $this->getMockBuilder(\Magento\ConfigurableProduct\Model\Product\Type\Configurable::class)
@@ -1362,8 +1387,8 @@ class ProductFormatterTest extends TestCase
             ->onlyMethods(['getUsedProducts', 'getConfigurableAttributesAsArray'])
             ->getMock();
         $typeInstance->method('getUsedProducts')->willReturn([$child1, $child2]);
-        $typeInstance->method('getConfigurableAttributesAsArray')->willReturn([
-            ['attribute_code' => 'size', 'label' => 'Size'],
+        $typeInstance->method('getConfigurableAttributesAsArray')->willReturnCallback(fn () => [
+            ['attribute_code' => 'size', 'label' => 'Size', 'store_label' => $sizeAttribute?->getStoreLabel()],
         ]);
 
         $parent = $this->getMockBuilder(Product::class)
@@ -1391,7 +1416,8 @@ class ProductFormatterTest extends TestCase
         $parent->method('isAvailable')->willReturn(true);
         $parent->method('getCategoryIds')->willReturn([]);
         $parent->method('getAttributeText')->willReturn(null);
-        $parent->method('getAttributes')->willReturn([]);
+        $parent->method('getAttributes')->willReturn($parentAttributes);
+        $parent->addData($parentData);
         $parent->method('getMediaGalleryImages')->willReturn(null);
         $parent->method('setStoreId')->willReturnSelf();
         $parent->method('getTierPrices')->willReturn([]);
@@ -2379,7 +2405,584 @@ class ProductFormatterTest extends TestCase
         return $parent;
     }
 
-    private function createSimpleProduct(int $id, string $name, string $sku, float $price, float $finalPrice, array $websiteIds = ['1'], array $tierPrices = [], int $visibility = 4, ?string $ownUrl = null): Product&MockObject
+    public function testTextSpecsAreSentNextToOptionSpecsWhichKeepTheirValue(): void
+    {
+        $specs = $this->specsOf(
+            [
+                $this->attribute('pipe', 'text', 'Pipe size'),
+                $this->attribute('poles', 'text', 'Poles'),
+                $this->attribute('inverter', 'boolean', 'Inverter', ['source_model' => 'Boolean']),
+                $this->attribute('refrigerant', 'select', 'Refrigerant'),
+                $this->attribute('links', 'multiselect', 'Connectivity'),
+                $this->attribute('origin', 'text', 'Origin', ['source_model' => 'Countries']),
+            ],
+            ['pipe' => ' DN 50 ', 'poles' => '0', 'inverter' => '0', 'refrigerant' => '12', 'links' => '7,9', 'origin' => 'BG'],
+            ['inverter' => 'No', 'refrigerant' => 'R32', 'links' => ['Wi-Fi', 'Modbus'], 'origin' => 'Bulgaria'],
+        );
+
+        ksort($specs);
+        $this->assertSame([
+            'Connectivity' => 'Wi-Fi, Modbus',
+            'Inverter' => 'No',
+            'Origin' => 'Bulgaria',
+            'Pipe size' => 'DN 50',
+            'Poles' => '0',
+            'Refrigerant' => 'R32',
+        ], $specs);
+    }
+
+    /** A dropdown sends its option's label, a text attribute its own value. */
+    public function testBrandIsReadFromADropdownOrATextAttribute(): void
+    {
+        $brands = ['maker' => ['select', '12'], 'maker_text' => ['text', 'Acme & Söhne'], 'unset' => ['text', null]];
+        $sent = [];
+        foreach ($brands as $code => [$input, $value]) {
+            $resource = $this->createMock(ProductResource::class);
+            $resource->method('getAttribute')->with($code)->willReturn($this->attribute($code, $input, 'Brand'));
+            $product = $this->createSimpleProduct(42, 'Pump', 'SKU-42', 10.0, 10.0,
+                data: [$code => $value], optionTexts: ['maker' => 'Acme']);
+            $product->method('getResource')->willReturn($resource);
+
+            $this->setUp();
+            $this->config->method('getBrandAttribute')->willReturn($code);
+            $this->productRepository->method('getById')->willReturn($product);
+            $this->stubUnmanagedStock();
+            $sent[$code] = $this->formatter->format($product)[0]['data']['brands'][''] ?? null;
+        }
+
+        $this->assertSame(['maker' => 'Acme', 'maker_text' => 'Acme & Söhne', 'unset' => null], $sent);
+    }
+
+    public function testHiddenSkippedAndEmptySpecsAreNotSent(): void
+    {
+        $specs = $this->specsOf(
+            [
+                $this->attribute('voltage', 'text', 'Voltage'),
+                $this->attribute('supplier_note', 'text', 'Supplier note', ['is_visible_on_front' => 0]),
+                $this->attribute('short_description', 'textarea', 'Short Description'),
+                $this->attribute('unset', 'text', 'Unset'),
+                $this->attribute('empty', 'text', 'Empty'),
+                $this->attribute('spaces', 'text', 'Spaces'),
+                $this->attribute('blank_html', 'textarea', 'Blank HTML'),
+                $this->attribute('no_date', 'date', 'No date', ['frontend_model' => 'Datetime']),
+            ],
+            [
+                'voltage' => '230 V',
+                'supplier_note' => 'Buy at 12 EUR',
+                'short_description' => 'Short',
+                'empty' => '',
+                'spaces' => "  \n ",
+                'blank_html' => "<p>&nbsp;</p>\n<style>p{color:red}</style>",
+            ],
+        );
+
+        $this->assertSame(['Voltage' => '230 V'], $specs);
+    }
+
+    /**
+     * The README's way to hide prices from guests empties `prices`; a price
+     * sent as a spec would go around it. Images are paths, not specs.
+     */
+    public function testPriceAndImageAttributesAreNotSent(): void
+    {
+        $specs = $this->specsOf(
+            [
+                $this->attribute('voltage', 'text', 'Voltage'),
+                $this->attribute('cost', 'price', 'Cost', ['backend_type' => 'decimal']),
+                $this->attribute('diagram', 'media_image', 'Diagram'),
+            ],
+            ['voltage' => '230 V', 'cost' => '12.500000', 'diagram' => '/d/i/diagram.png'],
+        );
+
+        $this->assertSame(['Voltage' => '230 V'], $specs);
+    }
+
+    /**
+     * @dataProvider specTexts
+     */
+    public function testSpecTextReadsAsPlainText(string $value, string $expected): void
+    {
+        $specs = $this->specsOf([$this->attribute('info', 'textarea', 'Info')], ['info' => $value]);
+
+        $this->assertSame(['Info' => $expected], $specs);
+    }
+
+    public static function specTexts(): array
+    {
+        return [
+            'link' => [
+                '<p>See the <a class="pdf" href="https://cdn.test/m.pdf?a=1&amp;b=2" target="_blank"><b>manual</b></a>.</p>',
+                'See the manual (https://cdn.test/m.pdf?a=1&b=2).',
+            ],
+            'link on its own address' => [
+                "<a href='https://cdn.test/m.pdf'>https://cdn.test/m.pdf</a>",
+                'https://cdn.test/m.pdf',
+            ],
+            'link around an image' => [
+                '<a href="https://cdn.test/m.pdf"><img src="pdf.png" alt=""></a>',
+                'https://cdn.test/m.pdf',
+            ],
+            'link from the site root' => ['<a href="/media/m.pdf">Manual</a>', 'Manual (https://shop.test/media/m.pdf)'],
+            'link address on its own line' => ["<a href=\"\n/media/m.pdf\n\">Manual</a>", 'Manual (https://shop.test/media/m.pdf)'],
+            'relative link' => ['<a href="media/m.pdf">Manual</a>', 'Manual (https://shop.test/b2b/media/m.pdf)'],
+            'link without a scheme' => ['<a href="//cdn.test/m.pdf">Manual</a>', 'Manual (https://cdn.test/m.pdf)'],
+            'link relative to the page' => ['<a href="../../media/m.pdf">Manual</a>', 'Manual (https://shop.test/b2b/media/m.pdf)'],
+            'link to no page' => [
+                '<a href="#specs">Specs</a>, <a href="JavaScript:void(0)">open</a>, <a href="data:application/pdf;base64,AAAA">data</a>',
+                'Specs, open, data',
+            ],
+            'mail link' => ['<a href="mailto:help@shop.test">Ask us</a>', 'Ask us (mailto:help@shop.test)'],
+            'link to the admin' => [
+                '<a href="/admin_3k05m86/catalog/">Edit</a>, <a href="https://shop.test/b2b/admin_3k05m86/">list</a>',
+                'Edit, list',
+            ],
+            'hidden link to the admin' => ['<a href="&#47;admin_3k05m86/catalog/">Edit</a>', 'Edit'],
+            'link to the admin on its own address' => [
+                'Seals <a href="https://shop.test/admin_3k05m86/x">https://shop.test/admin_3k05m86/x</a>',
+                'Seals',
+            ],
+            'folder named like the admin path on another site' => [
+                '<a href="https://vendor.test/admin_3k05m86/guide.pdf">Guide</a>',
+                'Guide (https://vendor.test/admin_3k05m86/guide.pdf)',
+            ],
+            'more than in a quoted attribute' => [
+                '<p title="a > b">See <a title="Size > 40" href="/x.html">the <b class=\'>\'>sizes</b></a></p>',
+                'See the sizes (https://shop.test/x.html)',
+            ],
+            'stray quote in a tag' => ['<p class=a">5" or <a title=5" href="/x.html">6"</a> pipe</p>', '5" or 6" (https://shop.test/x.html) pipe'],
+            'link that is never closed' => [
+                '<p><a href="/a.html">Seals, <a href="/b.html">rings</a> and <a href="/c.html">hoses</p>',
+                'Seals, rings (https://shop.test/b.html) and hoses',
+            ],
+            'text with an invalid byte' => ["230\xB0 V", '230? V'],
+            'plain address' => ['https://cdn.test/m.pdf', 'https://cdn.test/m.pdf'],
+            'rows and lines' => [
+                "<table><tr><td>Voltage</td><td>230&nbsp;V</td></tr>\r\n<tr><td>CO<sub>2</sub></td><td>5&deg;</td></tr></table>A<br/>B",
+                "Voltage 230 V\nCO2 5°\nA\nB",
+            ],
+            'less than is not a tag' => ['Noise <40 dB, flow < 5 & > 2', 'Noise <40 dB, flow < 5 & > 2'],
+        ];
+    }
+
+    /**
+     * Magento's own pages may answer nowhere when a Storefront base URL is set.
+     *
+     * @dataProvider specLinksOnAnotherStorefront
+     */
+    public function testSpecLinksFollowTheStorefrontBaseUrl(string $href, string $expected): void
+    {
+        $this->storefrontUrl = $this->makeStorefrontUrl(
+            fn (Product $product) => $product->getProductUrl(),
+            storefrontBase: 'https://www.front.test'
+        );
+
+        $specs = $this->specsOf(
+            [$this->attribute('info', 'textarea', 'Info')],
+            ['info' => '<a href="' . $href . '">Info</a>'],
+            formatter: $this->formatterWith(),
+        );
+
+        $this->assertSame(['Info' => $expected], $specs);
+    }
+
+    public static function specLinksOnAnotherStorefront(): array
+    {
+        return [
+            'page from the site root' => ['/b2b/pump.html', 'Info (https://www.front.test/pump.html)'],
+            'relative page' => ['pump.html?a=1&amp;b=2', 'Info (https://www.front.test/pump.html?a=1&b=2)'],
+            'absolute page from before HTTPS' => ['http://shop.test/b2b/pump.html', 'Info (https://www.front.test/pump.html)'],
+            'absolute page' => ['https://shop.test/b2b/pump.html', 'Info (https://www.front.test/pump.html)'],
+            'media from the site root' => ['/b2b/media/m.pdf', 'Info (https://shop.test/b2b/media/m.pdf)'],
+            'media at the host root' => ['/media/m.pdf', 'Info (https://shop.test/media/m.pdf)'],
+            'relative media' => ['pub/media/m.pdf', 'Info (https://shop.test/b2b/pub/media/m.pdf)'],
+            'absolute media' => ['https://shop.test/b2b/media/m.pdf', 'Info (https://shop.test/b2b/media/m.pdf)'],
+            'another site' => ['https://shop.test.example/pump.html', 'Info (https://shop.test.example/pump.html)'],
+            'admin' => ['/admin_3k05m86/catalog/', 'Info'],
+            'route only Magento serves' => ['/b2b/catalog/product/view/id/7/', 'Info'],
+        ];
+    }
+
+    public function testDescriptionLinksFollowTheStorefrontBaseUrl(): void
+    {
+        $html = '<p>See <a href="/b2b/pump.html">the pump</a> and <a href="media/m.pdf">its manual</a>.</p>';
+        $product = $this->createSimpleProduct(42, 'Pump', 'SKU-42', 10.0, 10.0, description: $html);
+        $this->productRepository->method('getById')->willReturn($product);
+        $this->stubUnmanagedStock();
+        $sent = fn (): string => $this->formatterWith()->format($product)[0]['data']['descriptions']['']['en-us'];
+
+        $this->assertSame($html, $sent());
+
+        $this->storefrontUrl = $this->makeStorefrontUrl(
+            fn (Product $product) => $product->getProductUrl(),
+            storefrontBase: 'https://www.front.test'
+        );
+        $this->assertSame(
+            '<p>See <a href="https://www.front.test/pump.html">the pump</a>'
+            . ' and <a href="https://shop.test/b2b/media/m.pdf">its manual</a>.</p>',
+            $sent()
+        );
+    }
+
+    public function testLongSpecTextIsCutAtAWord(): void
+    {
+        $specs = $this->specsOf(
+            [
+                $this->attribute('fits', 'textarea', 'Fits'),
+                $this->attribute('care', 'textarea', 'Care'),
+                $this->attribute('notes', 'textarea', 'Notes'),
+            ],
+            [
+                'fits' => str_repeat('ж', 2000),
+                'care' => str_repeat('ж', 1990) . ' https://cdn.test/manual.pdf',
+                'notes' => '注 ' . str_repeat('意', 2500),
+            ],
+        );
+
+        $this->assertSame([
+            'Fits' => str_repeat('ж', 2000),
+            'Care' => str_repeat('ж', 1990) . '…',
+            'Notes' => '注 ' . str_repeat('意', 1998) . '…',
+        ], $specs);
+    }
+
+    /** A pattern that goes back takes seconds for 5,000 open links, and gives up on more. */
+    public function testHugeAndBrokenLinksAreReadQuickly(): void
+    {
+        $start = microtime(true);
+        $specs = $this->specsOf(
+            [
+                $this->attribute('open', 'textarea', 'Open'),
+                $this->attribute('cut', 'textarea', 'Cut'),
+                $this->attribute('long', 'textarea', 'Long'),
+            ],
+            [
+                'open' => str_repeat('<a href="/x.html">seal ', 20000),
+                'cut' => 'Seals ' . str_repeat('<a href="/x.html ', 20000),
+                'long' => '<a href="/x.html">' . str_repeat('seal ', 200000) . '</a>',
+            ],
+        );
+
+        $this->assertLessThan(3, microtime(true) - $start);
+        $this->assertStringStartsWith('seal seal ', $specs['Open']);
+        $this->assertStringStartsWith('Seals', $specs['Cut']);
+        $this->assertStringStartsWith('seal seal ', $specs['Long']);
+    }
+
+    public function testLinksThatCannotBeReadAreLoggedOnceAndTheTextIsKept(): void
+    {
+        $this->logger->expects($this->once())->method('warning')
+            ->with($this->stringContains('could not be read'), $this->callback(
+                fn (array $context) => $context['product_id'] === 42 && $context['attribute'] === 'info'
+            ));
+        $read = fn (): array => $this->specsOf(
+            [$this->attribute('info', 'textarea', 'Info')],
+            // More attributes than PHP lets one pattern step through.
+            ['info' => '<p>Seals</p><a ' . str_repeat('a="b" ', 600000) . '>rings</a>'],
+        );
+
+        $this->assertSame(['Info' => 'Sealsrings'], $read());
+        $this->assertSame(['Info' => 'Sealsrings'], $read());
+    }
+
+    public function testDatesAndDecimalsReadLikeOnTheStorefront(): void
+    {
+        $specs = $this->specsOf(
+            [
+                $this->attribute('released', 'date', 'Released', ['backend_type' => 'datetime', 'frontend_model' => 'Datetime']),
+                $this->attribute('imported', 'date', 'Imported', ['backend_type' => 'datetime']),
+                $this->attribute('flow', 'text', 'Flow', ['backend_type' => 'decimal']),
+                $this->attribute('length', 'text', 'Length', ['backend_type' => 'decimal']),
+                $this->attribute('drift', 'text', 'Drift', ['backend_type' => 'decimal']),
+                $this->attribute('typed', 'text', 'Typed'),
+            ],
+            [
+                'released' => '2026-01-15 00:00:00',
+                'imported' => '2026-02-20 00:00:00',
+                'flow' => '12.500000',
+                'length' => '100.000000',
+                'drift' => '0.000000',
+                'typed' => '1.50',
+            ],
+        );
+
+        $this->assertSame([
+            'Released' => '15 Jan 2026',
+            'Imported' => '2026-02-20',
+            'Flow' => '12.5',
+            'Length' => '100',
+            'Drift' => '0',
+            'Typed' => '1.50',
+        ], $specs);
+    }
+
+    /**
+     * Magento keeps one attribute object per process, with the label of the
+     * store view that loaded it first.
+     */
+    public function testEachStoreViewGetsItsOwnLabelAndValue(): void
+    {
+        $this->useEnglishAndGermanStoreViews();
+
+        $attributes = [
+            $this->attribute('pipe', 'text', 'Pipe size', ['store_label' => 'Pipe size'], [2 => 'Rohrgröße']),
+            $this->attribute('gas', 'select', 'Refrigerant', ['store_label' => 'Refrigerant'], [2 => 'Kältemittel']),
+            $this->attribute('plug', 'text', 'Plug', ['store_label' => 'Plug']),
+        ];
+        $english = $this->createSimpleProduct(42, 'Pump', 'SKU-42', 10.0, 10.0,
+            attributes: $attributes, data: ['pipe' => '2 in', 'plug' => 'Type F'], optionTexts: ['gas' => 'R32']);
+        $german = $this->createSimpleProduct(42, 'Pumpe', 'SKU-42', 10.0, 10.0,
+            attributes: $attributes, data: ['pipe' => '2 Zoll', 'plug' => 'Typ F'], optionTexts: ['gas' => 'R32 (brennbar)']);
+        $this->productRepository->method('getById')->willReturnCallback(
+            fn ($id, $edit = false, $store = null) => $store === 2 ? $german : $english
+        );
+        $this->stubUnmanagedStock();
+
+        $sent = $this->formatterWith()->format($english)[0]['data']['attributes'][''];
+
+        $this->assertEquals(['Pipe size' => '2 in', 'Plug' => 'Type F', 'Refrigerant' => 'R32'], $sent['en-us']);
+        $this->assertEquals(['Rohrgröße' => '2 Zoll', 'Plug' => 'Typ F', 'Kältemittel' => 'R32 (brennbar)'], $sent['de-de']);
+    }
+
+    /**
+     * A configurable's `label` is the admin's in every store view, and the
+     * option's attribute is often not one of the visible specs.
+     */
+    public function testEachStoreViewGetsItsOwnNameOfAVariationOption(): void
+    {
+        $this->useEnglishAndGermanStoreViews();
+        $this->formatter = $this->formatterWith();
+        $size = $this->attribute('size', 'select', 'Size', ['store_label' => 'Size', 'is_visible_on_front' => 0], [2 => 'Größe']);
+
+        $byId = $this->formatTwoChildConfigurable(parentAttributes: [$size], child1Size: 'M', sizeAttribute: $size);
+
+        $this->assertSame(['en-us' => ['Size'], 'de-de' => ['Größe']], $byId['product-42']['variation_attributes']['']);
+        $this->assertSame(['en-us' => ['Size' => 'M'], 'de-de' => ['Größe' => 'M']], $byId['variation-101']['attributes']['']);
+    }
+
+    private function useEnglishAndGermanStoreViews(): void
+    {
+        $this->config = $this->createMock(Config::class);
+        $this->config->method('getEnabledStoreViewIds')->willReturn([1, 2]);
+        $this->config->method('getLanguageCode')->willReturnCallback(fn (int $id) => $id === 2 ? 'de-de' : 'en-us');
+        $this->config->method('getChannel')->willReturn('');
+        $this->emulation->method('startEnvironmentEmulation')->willReturnCallback(function (int $id): void {
+            $this->currentStoreId = $id;
+        });
+    }
+
+    public function testDirectivesAreRenderedOnlyWhereTheStorefrontRendersThem(): void
+    {
+        $value = '<a href="{{media url=m.pdf}}">Manual</a>';
+        $outputHelper = $this->createMock(\Magento\Catalog\Helper\Output::class);
+        $outputHelper->method('productAttribute')->willReturnCallback(
+            fn ($product, $html, $code) => $code === 'broken'
+                ? 'Error filtering template: no such file'
+                : str_replace('{{media url=m.pdf}}', 'https://cdn.test/m.pdf', (string) $html)
+        );
+        $appState = $this->createMock(State::class);
+        $appState->method('getAreaCode')->willReturn(Area::AREA_FRONTEND);
+        $wysiwyg = ['is_wysiwyg_enabled' => 1, 'is_html_allowed_on_front' => 1];
+
+        $specs = $this->specsOf(
+            [
+                $this->attribute('manual', 'textarea', 'Manual', $wysiwyg),
+                $this->attribute('broken', 'textarea', 'Broken', $wysiwyg),
+                $this->attribute('code', 'text', 'Code'),
+            ],
+            ['manual' => $value, 'broken' => $value, 'code' => '{{media url=m.pdf}}'],
+            formatter: $this->formatterWith($outputHelper, $appState),
+        );
+
+        $this->assertSame(['Manual' => 'Manual (https://cdn.test/m.pdf)', 'Code' => '{{media url=m.pdf}}'], $specs);
+    }
+
+    /** A sync runs in the cron or admin area, where the storefront's widget templates do not exist. */
+    public function testSpecsAreRenderedInTheStorefrontArea(): void
+    {
+        $area = Area::AREA_CRONTAB;
+        $appState = $this->createMock(State::class);
+        $appState->method('getAreaCode')->willReturnCallback(function () use (&$area): string {
+            return $area;
+        });
+        $appState->method('emulateAreaCode')->willReturnCallback(
+            function (string $emulated, callable $callback) use (&$area): string {
+                [$before, $area] = [$area, $emulated];
+                $result = $callback();
+                $area = $before;
+                return $result;
+            }
+        );
+        $outputHelper = $this->createMock(\Magento\Catalog\Helper\Output::class);
+        $outputHelper->method('productAttribute')->willReturnCallback(function () use (&$area): string {
+            return "rendered in $area";
+        });
+
+        $specs = $this->specsOf(
+            [$this->attribute('sizes', 'textarea', 'Sizes', ['is_wysiwyg_enabled' => 1, 'is_html_allowed_on_front' => 1])],
+            ['sizes' => '{{widget type="Sizes"}}'],
+            formatter: $this->formatterWith($outputHelper, $appState),
+        );
+
+        $this->assertSame(['Sizes' => 'rendered in frontend'], $specs);
+    }
+
+    /**
+     * Page Builder saves the HTML of its "HTML Code" element escaped, and
+     * decodes it in the filter behind the catalog output helper.
+     */
+    public function testAPageBuilderHtmlCodeElementReadsAsPlainText(): void
+    {
+        $outputHelper = $this->createMock(\Magento\Catalog\Helper\Output::class);
+        $outputHelper->method('productAttribute')->willReturnCallback(
+            fn ($product, $html) => html_entity_decode((string) $html)
+        );
+        $appState = $this->createMock(State::class);
+        $appState->method('getAreaCode')->willReturn(Area::AREA_FRONTEND);
+        $wysiwyg = ['is_wysiwyg_enabled' => 1, 'is_html_allowed_on_front' => 1];
+
+        $specs = $this->specsOf(
+            [
+                $this->attribute('sizes', 'textarea', 'Sizes', $wysiwyg),
+                $this->attribute('typed', 'textarea', 'Typed'),
+            ],
+            [
+                'sizes' => '<div data-content-type="html" data-appearance="default" data-element="main">'
+                    . '&lt;p&gt;DN 50&lt;/p&gt;&lt;p&gt;DN 65&lt;/p&gt;</div>',
+                'typed' => 'Use the &lt;p&gt; tag',
+            ],
+            formatter: $this->formatterWith($outputHelper, $appState),
+        );
+
+        $this->assertSame(['Sizes' => "DN 50\nDN 65", 'Typed' => 'Use the <p> tag'], $specs);
+    }
+
+    public function testAnUnreadableSpecIsLoggedAndTheRestAreSent(): void
+    {
+        $this->logger->expects($this->once())->method('warning')
+            ->with($this->anything(), $this->callback(fn (array $context) => $context['attribute'] === 'broken'));
+
+        $specs = $this->specsOf(
+            [
+                $this->attribute('broken', 'text', 'Broken', ['frontend_model' => 'Missing']),
+                $this->attribute('voltage', 'text', 'Voltage'),
+            ],
+            ['broken' => 'x', 'voltage' => '230 V'],
+        );
+
+        $this->assertSame(['Voltage' => '230 V'], $specs);
+    }
+
+    public function testAnOptionSpecWinsOverATextSpecWithTheSameLabel(): void
+    {
+        $specs = $this->specsOf(
+            [
+                $this->attribute('material', 'select', 'Material'),
+                $this->attribute('material_note', 'text', 'Material'),
+                $this->attribute('voltage', 'text', 'Voltage'),
+            ],
+            ['material_note' => 'see the data sheet', 'voltage' => '230 V'],
+            ['material' => 'Steel'],
+        );
+
+        $this->assertSame(['Material' => 'Steel', 'Voltage' => '230 V'], $specs);
+    }
+
+    public function testVariationsCarryTheParentsTextSpecsAndKeepTheirOwnOption(): void
+    {
+        $byId = $this->formatTwoChildConfigurable(
+            parentAttributes: [
+                $this->attribute('voltage', 'text', 'Voltage'),
+                $this->attribute('size_note', 'text', 'Size'),
+                $this->attribute('power', 'text', '230'),
+            ],
+            parentData: ['voltage' => '230 V', 'size_note' => 'S to XL', 'power' => '5 A'],
+            child1Size: 'M',
+        );
+
+        $this->assertSame(['Voltage' => '230 V', 'Size' => 'S to XL', 230 => '5 A'], $byId['product-42']['attributes']['']['en-us']);
+        $this->assertSame(['Voltage' => '230 V', 'Size' => 'M', 230 => '5 A'], $byId['variation-101']['attributes']['']['en-us']);
+        $this->assertSame('Configurable Product - M', $byId['variation-101']['names']['']['en-us']);
+        $this->assertSame([['Size']], array_values($byId['product-42']['variation_attributes']['']));
+    }
+
+    /**
+     * The attributes sent for a simple product with these EAV attributes.
+     *
+     * @param Attribute[] $attributes
+     * @param array<string, mixed> $data Raw values by attribute code
+     * @param array<string, string|string[]> $optionTexts What getAttributeText() returns by attribute code
+     * @return array<string, string>
+     */
+    private function specsOf(
+        array $attributes,
+        array $data,
+        array $optionTexts = [],
+        ?ProductFormatter $formatter = null,
+    ): array {
+        $product = $this->createSimpleProduct(42, 'Pump', 'SKU-42', 10.0, 10.0,
+            attributes: $attributes, data: $data, optionTexts: $optionTexts);
+        $this->productRepository->method('getById')->willReturn($product);
+        $this->stubUnmanagedStock();
+
+        return (array) ($formatter ?? $this->formatter)->format($product)[0]['data']['attributes']['']['en-us'];
+    }
+
+    /**
+     * A real EAV attribute with Magento's own frontend models, visible on the
+     * storefront unless $data says otherwise.
+     *
+     * @param array<int, string> $storeLabels Store view ID => translated label
+     */
+    private function attribute(string $code, string $input, string $label, array $data = [], array $storeLabels = []): Attribute
+    {
+        $objectManager = new ObjectManagerHelper($this);
+        $timezone = $this->createMock(TimezoneInterface::class);
+        $timezone->method('formatDateTime')->willReturnCallback(fn (\DateTime $date) => $date->format('j M Y'));
+        $frontends = [
+            'Default' => fn () => $objectManager->getObject(DefaultFrontend::class),
+            'Datetime' => fn () => $objectManager->getObject(DatetimeFrontend::class, ['localeDate' => $timezone]),
+        ];
+        $universalFactory = $this->createMock(UniversalFactory::class);
+        $universalFactory->method('create')->willReturnCallback(fn (string $model) => $frontends[$model]());
+        $resource = $this->createMock(AttributeResource::class);
+        $resource->method('getStoreLabelsByAttributeId')->willReturn($storeLabels);
+
+        $attribute = $objectManager->getObject(Attribute::class, [
+            'storeManager' => $this->storeManager,
+            'universalFactory' => $universalFactory,
+            'resource' => $resource,
+        ]);
+
+        return $attribute->setData($data + [
+            'attribute_id' => crc32($code),
+            'attribute_code' => $code,
+            'frontend_input' => $input,
+            'frontend_label' => $label,
+            'frontend_model' => 'Default',
+            'backend_type' => 'varchar',
+            'is_visible_on_front' => 1,
+        ]);
+    }
+
+    private function formatterWith(?\Magento\Catalog\Helper\Output $outputHelper = null, ?State $appState = null): ProductFormatter
+    {
+        return new ProductFormatter(
+            $this->config,
+            $this->storeManager,
+            $this->stockRegistry,
+            $this->emulation,
+            $this->categoryCollectionFactory,
+            $this->logger,
+            $this->productRepository,
+            $this->taxHelper,
+            $this->configurableType,
+            outputHelper: $outputHelper,
+            appState: $appState,
+            storefrontUrl: $this->storefrontUrl,
+        );
+    }
+
+    private function createSimpleProduct(int $id, string $name, string $sku, float $price, float $finalPrice, array $websiteIds = ['1'], array $tierPrices = [], int $visibility = 4, ?string $ownUrl = null, array $attributes = [], array $data = [], array $optionTexts = [], string $description = '<p>A test product</p>'): Product&MockObject
     {
         $product = $this->getMockBuilder(Product::class)
             ->disableOriginalConstructor()
@@ -2389,7 +2992,7 @@ class ProductFormatterTest extends TestCase
                 'getTypeId', 'getProductUrl', 'getStatus', 'isAvailable',
                 'getCategoryIds', 'getAttributeText', 'getAttributes',
                 'getMediaGalleryImages', 'setStoreId', 'getTierPrices',
-                'getWebsiteIds', 'getVisibility', 'getData',
+                'getWebsiteIds', 'getVisibility', 'getData', 'getResource',
             ])
             ->getMock();
 
@@ -2400,14 +3003,14 @@ class ProductFormatterTest extends TestCase
         $product->method('getFinalPrice')->willReturn($finalPrice);
         $product->method('getTypeId')->willReturn('simple');
         $product->method('getProductUrl')->willReturn($ownUrl ?? 'https://shop.test/product/' . $sku);
-        $product->method('getDescription')->willReturn('<p>A test product</p>');
+        $product->method('getDescription')->willReturn($description);
         $product->method('getStatus')->willReturn(1);
         $product->method('getVisibility')->willReturn($visibility); // default 4 = VISIBILITY_BOTH (catalog + search)
-        $product->method('getData')->willReturn(null);
+        $product->method('getData')->willReturnCallback(fn ($key = '') => $data[$key] ?? null);
         $product->method('isAvailable')->willReturn(true);
         $product->method('getCategoryIds')->willReturn([]);
-        $product->method('getAttributeText')->willReturn(null);
-        $product->method('getAttributes')->willReturn([]);
+        $product->method('getAttributeText')->willReturnCallback(fn ($code) => $optionTexts[$code] ?? null);
+        $product->method('getAttributes')->willReturn($attributes);
         $product->method('getMediaGalleryImages')->willReturn(null);
         $product->method('setStoreId')->willReturnSelf();
         $product->method('getTierPrices')->willReturn($tierPrices);

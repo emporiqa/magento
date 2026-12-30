@@ -39,10 +39,14 @@ class StorefrontUrlTest extends TestCase
         );
         $store = $this->createMock(Store::class);
         $store->method('getBaseUrl')->willReturnCallback(
-            fn ($type = 'link', $secure = null) => $secure === false ? $this->linkBases[1] : $this->linkBases[0]
+            fn ($type = 'link', $secure = null) => ($secure === false ? $this->linkBases[1] : $this->linkBases[0])
+                . ($type === 'media' ? 'media/' : '')
         );
         $storeManager = $this->createMock(StoreManagerInterface::class);
         $storeManager->method('getStore')->willReturn($store);
+        $admin = $this->createMock(Store::class);
+        $admin->method('getBaseUrl')->willReturn('https://office.shop.test/');
+        $storeManager->method('getStores')->with(true)->willReturn([$admin, $store]);
 
         $this->storefrontUrl = new StorefrontUrl(
             $this->productUrl,
@@ -126,6 +130,179 @@ class StorefrontUrlTest extends TestCase
                 'https://www.shop.test', 'https://m2.shop.test/chair?___store=de', 'https://www.shop.test/chair',
             ],
         ];
+    }
+
+    /**
+     * @dataProvider typedLinksOnOneHost
+     */
+    public function testATypedLinkGetsTheStorefrontPathOnlyOnce(
+        string $base,
+        string $linkBase,
+        string $url,
+        string $expected
+    ): void {
+        $this->storefrontBases = [3 => $base];
+        $this->linkBases = [$linkBase, $linkBase];
+
+        $this->assertSame($expected, $this->storefrontUrl->typedUrl($url, 3));
+    }
+
+    public static function typedLinksOnOneHost(): array
+    {
+        $host = 'https://www.shop.test';
+
+        return [
+            'already on the storefront' => ["$host/de", "$host/", "$host/de/chair", "$host/de/chair"],
+            'already there, older scheme' => ["$host/de", "$host/", 'http://www.shop.test/de/chair', 'http://www.shop.test/de/chair'],
+            'the storefront itself' => ["$host/de/", "$host/", "$host/de?a=1", "$host/de?a=1"],
+            'only a similar path' => ["$host/de", "$host/", "$host/dealer", "$host/de/dealer"],
+            'Magento\'s page' => ["$host/de", "$host/", "$host/chair", "$host/de/chair"],
+            'Magento below the storefront' => [$host, "$host/default/", "$host/default/chair", "$host/chair"],
+            'storefront page beside Magento' => [$host, "$host/default/", "$host/chair", "$host/chair"],
+            'Magento and storefront at one base' => ["$host/de", "$host/de/", "$host/de/chair", "$host/de/chair"],
+        ];
+    }
+
+    /**
+     * @dataProvider typedLinks
+     */
+    public function testOnlyPagesMoveToTheStorefront(string $href, ?string $expected): void
+    {
+        $this->storefrontBases = [3 => 'https://www.shop.test'];
+
+        $this->assertSame($expected, $this->storefrontUrl->typedUrl($href, 3));
+    }
+
+    public static function typedLinks(): array
+    {
+        $magento = 'https://m2.shop.test';
+        $files = [];
+        foreach ([
+            '/static/version17/frontend/Acme/shop/en_US/images/size-chart',
+            '/pub/static/size-chart',
+            '/downloadable/download/link/id/7/',
+            '/de/downloadable/download/linkSample/link_id/7',
+            '/manuals/pump.pdf',
+            '/manuals/pump.PDF?v=2#page=3',
+            '/files/drivers.7z',
+            '/files/fitting.mp4',
+        ] as $path) {
+            $files[$path] = [$path, $magento . $path];
+        }
+
+        return $files + [
+            'relative file' => ['manuals/pump.pdf', "$magento/manuals/pump.pdf"],
+            'html page' => ['/pump.html#specs', 'https://www.shop.test/pump.html#specs'],
+            'htm page' => ['/pump.htm', 'https://www.shop.test/pump.htm'],
+            'page with a number at its end' => ['/pump-2.5', 'https://www.shop.test/pump-2.5'],
+            'file name in the query' => ['/viewer?file=a.pdf', 'https://www.shop.test/viewer?file=a.pdf'],
+            'category named like a route' => ['/downloadable/a.html', 'https://www.shop.test/downloadable/a.html'],
+            'home page' => [$magento, 'https://www.shop.test/'],
+            'mail' => ['mailto:help@shop.test', 'mailto:help@shop.test'],
+            'anchor' => ['#specs', null],
+            'admin' => ['/admin_3k05m86/catalog/', null],
+            'admin by its full address' => ['http://M2.shop.test/shop/admin_3k05m86/', null],
+            'admin on its own domain' => ['https://office.shop.test/admin_3k05m86/', null],
+            'folder named like the admin path on another site' => [
+                'https://vendor.test/admin_3k05m86/guide.pdf', 'https://vendor.test/admin_3k05m86/guide.pdf',
+            ],
+            'admin link with a secret key on an old domain' => [
+                'https://old.shop.test/admin_3k05m86/catalog/key/' . str_repeat('ab', 32) . '/', null,
+            ],
+        ];
+    }
+
+    /** A product's texts are read again for each variation and store view. */
+    public function testAnAdminLinkInATextIsAWarningOncePerText(): void
+    {
+        $this->logger->expects($this->never())->method('error');
+        $key = str_repeat('ab12', 16);
+        $logged = [];
+        $log = function ($message, array $context) use (&$logged, $key): void {
+            $this->assertStringNotContainsString($key, implode(' ', $context));
+            $logged[] = [$context['product_id'], $context['attribute']];
+        };
+        $this->logger->method('warning')->willReturnCallback($log);
+
+        foreach ([[7, 'info'], [7, 'info'], [7, 'description'], [8, 'info']] as [$id, $attribute]) {
+            $context = ['product_id' => $id, 'attribute' => $attribute];
+            $this->storefrontUrl->typedUrl("/admin_3k05m86/a/key/$key/", 3, $context);
+        }
+
+        $this->assertSame([[7, 'info'], [7, 'description'], [8, 'info']], $logged);
+    }
+
+    /** Only Magento's own storefront serves a product by its ID. */
+    public function testALinkToAProductByItsIdIsAWarningOncePerText(): void
+    {
+        $this->storefrontBases = [3 => 'https://www.shop.test', 4 => 'https://www.shop.test/de'];
+        $logged = [];
+        $this->logger->method('warning')->willReturnCallback(function ($message, array $context) use (&$logged): void {
+            $logged[] = [$context['page_id'], $context['path_head']];
+        });
+        $html = '<a href="/catalog/product/view/id/5/">pump</a>, <a href="/admin_3k05m86/a">edit</a>';
+
+        foreach ([[1, 3], [1, 4], [1, 3], [2, 3]] as [$pageId, $storeId]) {
+            $context = ['page_id' => $pageId, 'store_id' => $storeId];
+            $sent = $this->storefrontUrl->typedLinks($html, $storeId, $context);
+            $this->assertSame('<a >pump</a>, <a >edit</a>', $sent);
+        }
+
+        $this->assertSame([
+            [1, '/catalog/product/view/id/5/'],
+            [1, '/admin_3k05m86/a'],
+            [2, '/catalog/product/view/id/5/'],
+            [2, '/admin_3k05m86/a'],
+        ], $logged);
+    }
+
+    /** More attributes than PHP lets one pattern step through. */
+    public function testATextWhoseLinksCannotBeReadIsKept(): void
+    {
+        $this->storefrontBases = [3 => 'https://www.shop.test'];
+        $html = '<p>Seals</p><a ' . str_repeat('a="b" ', 600000) . 'href="/x">rings</a>';
+
+        $this->assertSame($html, $this->storefrontUrl->typedLinks($html, 3));
+    }
+
+    public function testLinksInHtmlFollowTheStorefront(): void
+    {
+        $html = '<p>See <a class="b" data-href="/x.html" href="/pump.html?a=1&amp;b=2" target="_blank">pumps</a>, '
+            . "<A HREF='https://m2.shop.test/about-us'>us</A>, <a href=contact>contact</a>, "
+            . '<a href="media/m.pdf">manual</a>, <a href="https://other.test/?q=&quot;x&quot;">other</a>, '
+            . '<a href="/admin_3k05m86/catalog/">edit</a>, <a name="top">top</a>, <abbr title="href=1">HP</abbr>'
+            . '<a title="Size > 40, href=/a" href="/sizes.html">sizes</a>, <a title=5" href=\'/six\'>6"</a>'
+            . '<img src="/media/a.png"></p>';
+
+        $this->assertSame($html, $this->storefrontUrl->typedLinks($html, 3));
+
+        $this->storefrontBases = [3 => 'https://www.shop.test'];
+        $this->assertSame(
+            '<p>See <a class="b" data-href="/x.html" href="https://www.shop.test/pump.html?a=1&amp;b=2"'
+            . ' target="_blank">pumps</a>, '
+            . '<A href="https://www.shop.test/about-us">us</A>, <a href="https://www.shop.test/contact">contact</a>, '
+            . '<a href="https://m2.shop.test/media/m.pdf">manual</a>, '
+            . '<a href="https://other.test/?q=&quot;x&quot;">other</a>, '
+            . '<a >edit</a>, <a name="top">top</a>, <abbr title="href=1">HP</abbr>'
+            . '<a title="Size > 40, href=/a" href="https://www.shop.test/sizes.html">sizes</a>, '
+            . '<a title=5" href="https://www.shop.test/six">6"</a>'
+            . '<img src="/media/a.png"></p>',
+            $this->storefrontUrl->typedLinks($html, 3)
+        );
+    }
+
+    /**
+     * Product links need no such check: Magento builds them on its link base,
+     * so a leading "de/" here is a category's path and is kept.
+     */
+    public function testAProductPathThatLooksLikeTheStorefrontPathIsKept(): void
+    {
+        $this->storefrontBases = [3 => 'https://m2.shop.test/de'];
+
+        $this->assertSame(
+            'https://m2.shop.test/de/de/chair',
+            $this->storefrontUrl->productUrl($this->productIn(3, 'https://m2.shop.test/de/chair'))
+        );
     }
 
     /**

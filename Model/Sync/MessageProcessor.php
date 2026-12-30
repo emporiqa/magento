@@ -88,6 +88,7 @@ class MessageProcessor
                 $budgetSeconds,
                 $message->getAttempt()
             );
+            $this->removeDeletedMeanwhile($entity, $built['events']);
 
             if ($report->getOutcome() === SendReport::FATAL) {
                 // Bad credentials, unknown store, inactive subscription: every
@@ -129,8 +130,34 @@ class MessageProcessor
         }
 
         $report = $this->eventSender->send($events, $budgetSeconds, $message->getAttempt());
+        $this->removeDeletedMeanwhile($entity, $events);
 
         return $this->settle($message, $report, $built['failed']);
+    }
+
+    /**
+     * Remove products that were deleted after their events were built.
+     *
+     * Their delete leaves through another queue and may have arrived first, so
+     * these events brought them back. The live queue sends the delete again.
+     *
+     * @param string $entity
+     * @param array<int, array<string, mixed>> $events What was just sent
+     * @return void
+     */
+    private function removeDeletedMeanwhile(string $entity, array $events): void
+    {
+        if ($entity !== SyncMessage::ENTITY_PRODUCTS) {
+            return;
+        }
+
+        try {
+            $this->publisher->publishLive($entity, $this->eventBuilder->findDeletedProductIds($events));
+        } catch (\Throwable $e) {
+            $this->logger->warning('Emporiqa: could not check for products deleted during a sync', [
+                'error' => $e->getMessage(),
+            ]);
+        }
     }
 
     private function processFinish(SyncMessage $message, int $budgetSeconds, int $finishWaitSeconds): ?int

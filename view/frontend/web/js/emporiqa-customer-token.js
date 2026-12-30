@@ -19,6 +19,15 @@
  * /emporiqa/token; the answer is reused for at most five minutes, so a tab
  * left open never hands the widget an expired token or one of a session
  * that has since signed out. A failed answer is never reused.
+ *
+ * On a page Magento does not render, set only the token address, on that
+ * page's own domain, before this script:
+ *   window.emporiqaConfig = { tokenUrl: '/api/emporiqa-token' }
+ * After a sign-in or sign-out without a page load, call
+ *   window.dispatchEvent(new Event('emporiqa:customer-changed'))
+ * and the chat gets, on the port it opened, '' at once if it holds a token
+ * (its messages must not go out as the previous customer while the new token
+ * is on its way), then the new customer's token or ''.
  */
 (function () {
   'use strict';
@@ -33,6 +42,9 @@
   var loggedIn = null;
   var answer = null;
   var answeredAt = 0;
+  var customerChanges = 0;
+  var lastReply = null;
+  var lastToken = '';
 
   function readSection(section) {
     if (section && typeof section.logged_in === 'boolean') {
@@ -49,7 +61,13 @@
     readSection(data ? data.emporiqa : null);
   });
 
-  if (typeof window.require === 'function' && typeof window.define === 'function') {
+  // storeId is set only on Magento's pages: another page can have a module
+  // loader too, and would look for a file it does not have.
+  if (
+    config.storeId &&
+    typeof window.require === 'function' &&
+    typeof window.define === 'function'
+  ) {
     window.require(['Magento_Customer/js/customer-data'], function (customerData) {
       var section = customerData.get('emporiqa');
       readSection(section());
@@ -88,6 +106,30 @@
     return answer;
   }
 
+  function sendToken(reply) {
+    var asked = customerChanges;
+    fetchToken().then(function (token) {
+      // Asked before the customer changed, so it is the previous one's.
+      if (asked === customerChanges) {
+        lastToken = token;
+        reply({ type: 'EMPORIQA_CUSTOMER_TOKEN', token: token });
+      }
+    });
+  }
+
+  window.addEventListener('emporiqa:customer-changed', function () {
+    customerChanges += 1;
+    loggedIn = null;
+    answer = null;
+    if (lastReply) {
+      if (lastToken) {
+        lastToken = '';
+        lastReply({ type: 'EMPORIQA_CUSTOMER_TOKEN', token: '' });
+      }
+      sendToken(lastReply);
+    }
+  });
+
   window.addEventListener('message', function (event) {
     if (event.source !== window || event.origin !== origin) {
       return;
@@ -107,9 +149,8 @@
         function (message) {
           window.postMessage(message, origin);
         };
+    lastReply = reply;
     reply({ type: 'EMPORIQA_TOKEN_PENDING' });
-    fetchToken().then(function (token) {
-      reply({ type: 'EMPORIQA_CUSTOMER_TOKEN', token: token });
-    });
+    sendToken(reply);
   });
 })();

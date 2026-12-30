@@ -6,7 +6,7 @@ The [Emporiqa](https://emporiqa.com) AI shop assistant and help desk for Magento
 
 **The AI shop assistant.** Shoppers describe what they need or upload a photo, and it finds matching products in your catalog, compares them with your prices and stock, recommends one and adds it to the cart. A shopper who types "waterproof, under $150, in stock in my size" gets only the products that match. Checkout stays on your store. After the purchase, it answers from your CMS pages and shows customers where their order is. It answers in 65 languages, and says so when you don't sell something.
 
-**The help desk.** Every chat, customer email and message is in one Emporiqa dashboard, where everyone sees who has which customer. Anyone on your team can take over a chat and hand it back to the AI. The Waiting page lists what needs a person, with a reply target for customer emails. The dashboard is in English, German and French, and each person chooses their own language. Customers can write on WhatsApp, Messenger, Instagram and Telegram: connect your shop's own WhatsApp Business number (through Meta's sign-in, with no separate WhatsApp provider), your Telegram bot, and your Facebook Page with its linked Instagram professional account in your Emporiqa dashboard, and the same assistant answers there with product cards and reply buttons ([WhatsApp](https://emporiqa.com/whatsapp-chatbot/), [all messaging apps](https://emporiqa.com/messaging-apps/)). For customer emails, connect your shop's mailbox (Gmail, Google Workspace, Microsoft 365, Outlook.com, IONOS, Strato, OVHcloud or any IMAP mailbox) and Emporiqa drafts each reply from your catalog and pages, in the customer's language. Your team checks the draft and sends it from your own address. On Gmail, Google Workspace and Microsoft, once you switch order lookups on, your team also sees the Magento order an email names, and with module 1.5.0 or later that customer's recent orders. Automatic replies work on the same three, are off until you switch them on, cover only topics your team has already answered many times without changing the draft, and each waits 10 minutes so anyone can stop it. Emporiqa never refunds, cancels or changes an order.
+**The help desk.** Every chat, customer email and message is in one Emporiqa dashboard, where everyone sees who has which customer. Anyone on your team can take over a chat and hand it back to the AI. Tickets lists what needs a person, with a reply target for customer emails. The dashboard is in English, German and French, and each person chooses their own language. Customers can write on WhatsApp, Messenger, Instagram and Telegram: connect your shop's own WhatsApp Business number (through Meta's sign-in, with no separate WhatsApp provider), your Telegram bot, and your Facebook Page with its linked Instagram professional account in your Emporiqa dashboard, and the same assistant answers there with product cards and reply buttons ([WhatsApp](https://emporiqa.com/whatsapp-chatbot/), [all messaging apps](https://emporiqa.com/messaging-apps/)). For customer emails, connect your shop's mailbox (Gmail, Google Workspace, Microsoft 365, Outlook.com, IONOS, Strato, OVHcloud or any IMAP mailbox) and Emporiqa drafts each reply from your catalog and pages, in the customer's language. Your team checks the draft and sends it from your own address. On Gmail, Google Workspace and Microsoft, once you switch order lookups on, your team also sees the Magento order an email names, and with module 1.5.0 or later that customer's recent orders. Automatic replies work on the same three, are off until you switch them on, cover only topics your team has already answered many times without changing the draft, and each waits 10 minutes so anyone can stop it. Emporiqa never refunds, cancels or changes an order.
 
 Pay per conversation, with unlimited team members and no seat fees. Emporiqa is built and run by Rosel Group LTD, an EU software company in Sofia, Bulgaria, founded by Rosen Hristov, a former agency CTO, and stores its data in Germany.
 
@@ -22,7 +22,7 @@ The mailbox and the messaging apps are connected in Emporiqa, not in this module
 
 ## Requirements
 
-- Magento 2.4.4+ (Open Source or Adobe Commerce). Tested on 2.4.4-p13 with PHP 8.1 and on 2.4.9 with PHP 8.4
+- Magento 2.4.4+ (Open Source or Adobe Commerce). This version was tested on Magento Open Source 2.4.4 (PHP 8.1), 2.4.6 and 2.4.7 (PHP 8.2), 2.4.8 (PHP 8.4) and 2.4.9 (PHP 8.5), and on Mage-OS 4.2 (PHP 8.4). It was not tested on Adobe Commerce
 - PHP 8.1+
 - Magento's MySQL message queue (the default `db` connection) with cron or running queue consumers. The Emporiqa topics must stay on `db` even if other topics use RabbitMQ
 - An [Emporiqa account](https://emporiqa.com/platform/create-store/), a paid service (see [Pricing](#pricing)). Every store starts with signup credit, and no card is needed to sign up
@@ -39,16 +39,20 @@ The mailbox and the messaging apps are connected in Emporiqa, not in this module
 composer require emporiqa/module-chat-assistant
 bin/magento module:enable Emporiqa_ChatAssistant
 bin/magento setup:upgrade
+bin/magento setup:di:compile            # production mode
+bin/magento setup:static-content:deploy # production mode
 bin/magento cache:flush
 ```
 
+In production mode the shop answers with an error until the two production commands have run. On Magento 2.4.9 with the file cache, also empty `var/page_cache` once if the chat is missing on some pages.
+
 ### Manual installation
 
-Download from the [Adobe Commerce Marketplace](https://commercemarketplace.adobe.com/emporiqa-module-chat-assistant.html), extract to `app/code/Emporiqa/ChatAssistant/`, then run the same three `bin/magento` commands above.
+Download from the [Adobe Commerce Marketplace](https://commercemarketplace.adobe.com/emporiqa-module-chat-assistant.html), extract to `app/code/Emporiqa/ChatAssistant/`, then run the same `bin/magento` commands as above.
 
 ### Upgrading and uninstalling
 
-After replacing the module's code, run `bin/magento setup:upgrade`, then `bin/magento setup:di:compile` (in production mode, or whenever `generated/metadata` exists), then `bin/magento cache:flush`. Skipping the compile after an upgrade leaves Magento building the module's classes with the old constructor arguments, which breaks the storefront until it runs.
+After replacing the module's code, run `bin/magento setup:upgrade`, then `bin/magento setup:di:compile` (in production mode, or whenever `generated/metadata` exists) and `bin/magento setup:static-content:deploy` (in production mode), then `bin/magento cache:flush`. Skipping the compile after an upgrade leaves Magento building the module's classes with the old constructor arguments, which breaks the storefront until it runs.
 
 To remove a module installed with Composer and everything it stored (its settings, its three `emporiqa_*` tables, the two order columns and its flags), run `bin/magento module:uninstall --remove-data Emporiqa_ChatAssistant`. Before 1.4.2 Magento never ran that cleanup, because the module had no entry in `setup_module`; `setup:upgrade` on 1.4.2 adds it. A module copied into `app/code` is removed by deleting its folder and running `setup:upgrade`; Magento does not run module cleanup there.
 
@@ -67,7 +71,7 @@ For "Where is my order?", add the **Order status** rule in Emporiqa (**Settings 
 
 ## Configuration
 
-All settings live at **Stores > Configuration > Emporiqa > Chat Assistant**. The Sync Dashboard at **Emporiqa > Sync Dashboard** is for triggering full syncs and testing the connection. **Test Connection** sends one product to Emporiqa's dry run, which checks it and saves nothing; on a shop with no enabled, visible product yet it tests the connection alone and says so.
+All settings live at **Stores > Configuration > Emporiqa > Chat Assistant**. The Sync Dashboard at **Emporiqa > Dashboard** is for triggering full syncs and testing the connection. **Test Connection** sends one product to Emporiqa's dry run, which checks it and saves nothing; on a shop with no enabled, visible product yet it tests the connection alone and says so.
 
 | Setting | Description | Default |
 |---------|-------------|---------|
@@ -110,7 +114,7 @@ It uses the same channel keys and status values as the full product event, so it
 
 ## Keeping your catalog in sync
 
-Product and page saves put the changed IDs on the `emporiqa.sync.live` queue; the queue consumer loads, formats and sends them, so a save or a bulk import is not slowed down by formatting. A live save sends the same products a full sync would: a product that is Not Visible Individually is not sent on its own (a configurable product's variations go out under their parent), so setting a product to Not Visible Individually removes it from Emporiqa and making it visible again sends it again. Creating a configurable product sends the parent with its variations once, not once more per new variation. Deletions, stock-only updates and order events go through `emporiqa.webhook.send`. All of this needs Magento cron with `cron_consumers_runner` enabled (the default). If `cron_consumers_runner/consumers` in `app/etc/env.php` lists consumers explicitly (common on Adobe Commerce Cloud), add `emporiqa.sync.full.consumer`, `emporiqa.sync.live.consumer`, `emporiqa.webhook.consumer` and `emporiqa.stock.sync.consumer`. If the queues stop moving, the Sync Dashboard shows a yellow banner.
+Product and page saves put the changed IDs on the `emporiqa.sync.live` queue; the queue consumer loads, formats and sends them, so a save or a bulk import is not slowed down by formatting. A live save sends the same products a full sync would: a product that is Not Visible Individually is not sent on its own (a configurable product's variations go out under their parent), so setting a product to Not Visible Individually removes it from Emporiqa and making it visible again sends it again. Creating a configurable product sends the parent with its variations once, not once more per new variation. Deletions, stock-only updates and order events go through `emporiqa.webhook.send`; a product deleted while a sync was sending it is deleted once more right after, so it does not come back. All of this needs Magento cron with `cron_consumers_runner` enabled (the default). If `cron_consumers_runner/consumers` in `app/etc/env.php` lists consumers explicitly (common on Adobe Commerce Cloud), add `emporiqa.sync.full.consumer`, `emporiqa.sync.live.consumer`, `emporiqa.webhook.consumer` and `emporiqa.stock.sync.consumer`. If the queues stop moving, the Sync Dashboard shows a yellow banner.
 
 A consumer that dies while it processes a message (killed, out of memory, a deploy) leaves that message "in progress" in `queue_message_status`. Magento's own cleanup (`mysqlmq_clean_messages`, twice a day) retries such a message only after **Retry Messages In Progress After** (Stores > Configuration > Advanced > System > MySQL Message Queue Cleanup, 1440 minutes by default). For the `emporiqa.sync.live` and `emporiqa.stock.sync` queues, which hold IDs and send current data when processed, the module's 5-minute cron (`emporiqa_sync_watchdog`) queues a fresh copy after 30 minutes instead, once per stuck message; one that stops its consumer six times is given up and logged. Full-sync chunks are re-queued the same way by their finish message. `emporiqa.webhook.send` messages hold events built earlier, so they are left to Magento's retry: lower that setting if you want them sooner.
 
@@ -125,6 +129,7 @@ Nothing is dropped when Emporiqa is briefly unavailable. When Emporiqa asks the 
 - You **change tax rates or tax rules** that affect displayed prices. The `price_incl_tax` and `price_excl_tax` fields need refreshing on existing products
 - You **add or modify catalog price rules** that change `current_price` across a range of products
 - You **change the brand attribute mapping** under Stores > Configuration > Emporiqa > Chat Assistant
+- You **change an attribute's label or whether it is visible on the storefront**. Attribute changes do not re-emit the products that use it
 - The Sync Dashboard reports **failed messages**
 
 As a safety net, run a full sync once a week to catch any drift.
@@ -175,6 +180,25 @@ Beyond the fields shown in the [webhook payload reference](https://emporiqa.com/
 | `is_virtual` | boolean | `true` for virtual and downloadable product types (digital goods with no shipping) |
 
 A variation (`variation-{id}`, with `parent_sku` set) carries only its own data: names, links, attributes, prices, stock, images and the fields above. It has no `descriptions`, `categories`, `brands`, `variation_attributes` or `is_parent`; Emporiqa takes those from the parent.
+
+### Which specs are sent
+
+`attributes` carries what the product page lists under "More Information": every product attribute with **Visible on Catalog Pages on Storefront** set to Yes (Stores > Attributes > Product, **Storefront Properties**) and a value, under the store view's own label. A variation carries its parent's specs plus its own options.
+
+| Attribute | What is sent |
+|-----------|--------------|
+| Dropdown, multiselect, swatch, yes/no | The option labels, separated by commas |
+| Text, text area, text editor, Page Builder | Plain text. A link keeps its address: `Manual (https://www.example.com/media/manual.pdf)`. With a Storefront base URL, links to Magento's pages take it and links to files stay on Magento; a link to your admin keeps only its text. A text over 2,000 characters is cut at a word and ends with `…` |
+| Date | In the store view's format, as on the product page |
+| Decimal | Without the zeros the database adds: `12.5`, not `12.500000` |
+
+Not sent as specs:
+
+- An attribute that is not visible on the storefront, or has no value for the product
+- Price and image attributes. A price attribute would show a price in a store that hides prices from guests (see below)
+- The short description, the weight and the brand attribute (the brand has its own field)
+
+If two attributes have the same label, one of them is sent, an attribute with options before a text one. Give them different labels to send both.
 
 ### B2B pricing and public-catalog scope
 
@@ -228,7 +252,9 @@ X-Emporiqa-Form-Key: <value of the form_key cookie>
 {"items": [{"variation_id": "42", "quantity": 2}]}
 ```
 
-`update` takes `{"variation_id": "42", "quantity": 3}` and `remove` takes `{"variation_id": "42"}`. Every endpoint answers with `success`, a `cart` object holding `items`, `item_count`, `total` and `currency`, and a `checkoutUrl`. Each item carries `product_id`, `variation_id`, `name`, `quantity`, `unit_price`, `image_url`, and `product_url`.
+`update` takes `{"product_id": "40", "variation_id": "42", "quantity": 3}` and `remove` takes `{"product_id": "40", "variation_id": "42"}`: send both IDs as the cart's item gives them. `variation_id` finds the line; `product_id` only decides when several lines fit, such as a variation chosen on its configurable product and the same variation added on its own. When no line fits, or more than one is left (the same product twice with different options), nothing changes and the answer is `Item not found in cart`. Every endpoint answers with `success`, a `cart` object holding `items`, `item_count`, `total` and `currency`, and a `checkoutUrl`. Each item carries `product_id`, `variation_id`, `name`, `quantity`, `unit_price`, `image_url`, and `product_url`. `unit_price` is the price the cart page shows, in the cart's currency: with tax when the store view shows cart prices including tax, or both prices (Stores > Configuration > Sales > Tax > Shopping Cart Display Settings). A fixed product tax is not in `unit_price`, only in `total`.
+
+**Products that need a choice** (a bundle, or a product with required custom options) can't be added from the chat: the shopper picks the options on the product page. Once in the cart, they can be changed and removed from the chat.
 
 ## Order status rule
 
@@ -330,14 +356,84 @@ The first opens the chat with its question, the second opens the chat, and the t
 
 ## When Magento does not render your storefront
 
-Some stores keep Magento for the catalog and orders but show shoppers a separate frontend on another address, with Magento's own storefront switched off. The module then still syncs the catalog, but Magento builds every product and CMS page link on its own address, where nothing answers.
+Some stores keep Magento for the catalog and orders but show shoppers a separate frontend on another address, with Magento's own storefront switched off. Connect and sync work as on any store: they run in the admin, from cron and from the message queue. Magento's pages do not add the chat for you there, so your frontend developer sets up the rest, in this order.
 
-- **Storefront base URL** (Stores > Configuration > Emporiqa > Chat Assistant > Storefront address, store view scope): product and CMS page links in the chat, and the cart's product links, take this address instead of Magento's, with Magento's path kept as it is (URL key, URL suffix, category path, so a product `https://m2.example.com/blue-chair` becomes `https://www.example.com/blue-chair`). Your frontend must open products and pages at those same paths. A product without a URL rewrite gets no link at all, since `catalog/product/view/id/…` only exists on Magento's storefront. Image links stay on Magento's media address. Leave it empty when Magento renders the storefront; nothing changes then. Run Sync Products and Sync Pages after changing it. If your frontend does not show Magento's CMS pages, turn off **Sync CMS Pages**.
-- **Storefront check**: Test Connection (Sync Dashboard and `bin/magento emporiqa:test-connection`) opens one product link per enabled store view (at most three) and the module's Order status address (`/rest/V1/emporiqa/action/verify`), and warns when they answer 404. The Sync Dashboard shows the same warning, from a check cached for a day (changing a Storefront base URL or flushing the configuration cache clears it). The check runs from the admin only, never on a shopper's request.
-- **Widget**: the chat widget is added by Magento's page layout, so it does not appear on a frontend Magento does not render. Add it there with the [embed code](https://emporiqa.com/docs/widget-embedding/). In-chat cart changes, and recognising a signed-in shopper, use this module's scripts on Magento's pages and are not available there.
-- **Order status rule**: Emporiqa calls it on Magento's REST API (`/rest/V1/emporiqa/action/`), so it works with the storefront switched off as long as `/rest/` is reachable from the internet (Test Connection warns when it is not). A guest gives the order number and the order's email. One-click connect works too (it runs in the admin, and Emporiqa checks the shop through the same REST address).
-- **Signed-in shoppers and customer prices**: the chat learns who is signed in from this module's script on Magento's pages (`POST /emporiqa/token` with the shopper's Magento session). A frontend Magento does not render has neither, so the chat treats every shopper there as a guest: Order status asks for the order's email, and customer prices are not used.
-- Sync is unaffected: it runs from product saves, cron and the message queue, not from storefront visits.
+**1. Storefront base URL.** Under Stores > Configuration > Emporiqa > Chat Assistant > Storefront address, per store view, enter your frontend's address. Product and CMS page links in the chat, and the cart's product links, then take it instead of Magento's, with Magento's path kept as it is (URL key, URL suffix, category path, so a product `https://m2.example.com/blue-chair` becomes `https://www.example.com/blue-chair`). Your frontend must open products and pages at those same paths. A product without a URL rewrite gets no link at all, since `catalog/product/view/id/…` only exists on Magento's storefront. Links to Magento's pages inside descriptions, specs and CMS page texts take the new address too. Images and links to files (`media/`, `static/`, downloads, a `.pdf`) stay on Magento. If your frontend does not show Magento's CMS pages, turn off **Sync CMS Pages**. Then run Sync Products and Sync Pages.
+
+**2. Embed code.** Add the [embed code](https://emporiqa.com/docs/widget-embedding/) to every page of your frontend. `language` must be the store view's full locale in lowercase with a hyphen: `en-us` for `en_US`, `de-de` for `de_DE`. A short code such as `en` loads the chat, but it finds no products. Use the store view's currency as `currency` and its Magento website code as `channel`. `bin/magento emporiqa:test-connection` prints the exact languages and channels your shop sends, for one of your products. If **Site lock** in Emporiqa (**Settings > Security**) lists domains, add your frontend's.
+
+```html
+<script async crossorigin="anonymous" src="https://emporiqa.com/chat/embed/?store_id=YOUR_STORE_ID&language=en-us&currency=EUR&channel=base"></script>
+```
+
+On product pages, a schema.org `Product` block (JSON-LD, with at least `name` and `sku`) lets the chat know which product the shopper is looking at.
+
+**3. Token address.** The chat learns who is signed in from a signed customer token. Without it every shopper is a guest: Order status asks for the order's email, and the chat quotes public prices. `POST /rest/V1/emporiqa/token` on Magento answers `{"token": "..."}` for the customer whose Magento customer token (the one your frontend gets at sign-in, over REST or GraphQL) is in the `Authorization` header. A guest or an expired customer token gets a 401, and admin and integration tokens get no customer token.
+
+Magento sends no CORS headers, so a browser on your frontend's domain cannot read that answer. Call it from your frontend's server and serve the result on your own domain, for example with Express:
+
+```js
+app.post('/api/emporiqa-token', async (req, res) => {
+  const customerToken = req.session.magentoCustomerToken; // wherever you keep it
+  let token = '';
+  if (customerToken) {
+    try {
+      const answer = await fetch('https://m2.example.com/rest/default/V1/emporiqa/token', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${customerToken}`, Accept: 'application/json' },
+        signal: AbortSignal.timeout(5000),
+      });
+      if (answer.ok) {
+        token = (await answer.json()).token;
+      }
+    } catch (error) {
+      // Magento is slow or unreachable: the chat carries on as for a guest.
+    }
+  }
+  res.set('Cache-Control', 'no-store, private').json({ token });
+});
+```
+
+`default` is the store view code; use the shopper's, since a customer of another website is refused when accounts are per website. Never cache or log the token. The connection secret stays in Magento: your frontend never needs it.
+
+**4. Token script.** Copy `view/frontend/web/js/emporiqa-customer-token.js` from this module to your frontend and load it before the embed code. It needs one setting and nothing else from Magento (no RequireJS, no Hyvä). Copy it again when you update the module.
+
+```html
+<script>window.emporiqaConfig = { tokenUrl: '/api/emporiqa-token' };</script>
+<script src="/js/emporiqa-customer-token.js"></script>
+```
+
+It asks your address when the chat opens and keeps the answer for at most five minutes. A signed-in shopper then gives only the order number for Order status and sees their own prices.
+
+If your frontend sends a Content Security Policy, allow `https://emporiqa.com` in `script-src`, `connect-src` and `frame-src`, `'unsafe-inline'` in `style-src` (the chat adds its layout in a `<style>` tag) and `blob:` in `media-src` (its notification sound). Put the `window.emporiqaConfig` line in a file of its own, or give its `<script>` your nonce.
+
+**5. Sign-in and sign-out.** When a shopper signs in, signs out or changes account without a page load, dispatch this event once your server knows the new state:
+
+```js
+window.dispatchEvent(new Event('emporiqa:customer-changed'));
+```
+
+Dispatch it only when the customer really changed: it clears a signed-in customer's conversation from the chat. The script takes the previous customer's token from the chat at once, asks your address again and hands the chat the new token, or an empty one for a guest. An answer to an earlier request is ignored, so it cannot bring the previous customer back. Without the event the chat can go on showing the previous customer's prices after a sign-out. Other open tabs do not hear it: dispatch it there too if your frontend shares sign-outs between tabs.
+
+**6. Order status rule.** Add it in Emporiqa as on any store (see [Connect and sync](#connect-and-sync)). Emporiqa calls it, and the customer prices, on Magento's REST API (`/rest/V1/emporiqa/action/`), so `/rest/` must be reachable from the internet.
+
+**7. Test Connection.** Run it on the Sync Dashboard or with `bin/magento emporiqa:test-connection`. It opens one product link per enabled store view (at most three) and the module's Order status address (`/rest/V1/emporiqa/action/verify`), and warns when they answer 404. The Sync Dashboard shows the same warning, from a check cached for a day (changing a Storefront base URL or flushing the configuration cache clears it). The check runs from the admin only, never on a shopper's request. It does not test your token address: sign in on your frontend, open the chat and ask for a product's price or for your last order.
+
+**8. Sales from the chat.** The chat keeps its conversation ID in the `emporiqa_sid` cookie on your frontend's domain, and the module reads it from the request that places the order. When your server places orders on Magento, send that cookie along. Without it the order still reaches Emporiqa, but it is not counted as a sale from the chat. For example, with GraphQL:
+
+```js
+const sid = (req.headers.cookie || '').match(/(?:^|; )emporiqa_sid=([\w.-]+)/)?.[1];
+await fetch('https://m2.example.com/graphql', {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json',
+    ...(sid && { Cookie: `emporiqa_sid=${sid}` }),
+  },
+  body: JSON.stringify({ query: placeOrderMutation, variables: { cartId } }),
+});
+```
+
+**The cart in the chat.** This module's cart script needs Magento's own pages. One-click Connect switches **Let the chat add to cart** on in Emporiqa (**Settings > Integration**), so switch it off, or every add to cart in the chat ends in an error. To offer it, write your own `EmporiqaCartHandler`: [Cart Handler](https://emporiqa.com/docs/widget-embedding/#cart-handler).
 
 ## Pricing
 

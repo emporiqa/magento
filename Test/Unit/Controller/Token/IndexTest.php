@@ -6,6 +6,7 @@ namespace Emporiqa\ChatAssistant\Test\Unit\Controller\Token;
 
 use Emporiqa\ChatAssistant\Controller\Token\Index;
 use Emporiqa\ChatAssistant\Model\Config;
+use Emporiqa\ChatAssistant\Model\CustomerToken;
 use Magento\Customer\Model\Session as CustomerSession;
 use Magento\Framework\App\Request\Http as HttpRequest;
 use Magento\Framework\Controller\Result\Raw;
@@ -23,7 +24,7 @@ class IndexTest extends TestCase
     private int $code = 0;
     private string $body = '';
 
-    private function request(string $method, bool $loggedIn): void
+    private function request(string $method, bool $loggedIn, string $secret = 'secret', string $storeId = 'st_1'): void
     {
         $request = $this->createMock(HttpRequest::class);
         $request->method('getMethod')->willReturn($method);
@@ -34,8 +35,8 @@ class IndexTest extends TestCase
         $session->method('isLoggedIn')->willReturn($loggedIn);
         $session->method('getCustomerId')->willReturn(77);
         $config = $this->createMock(Config::class);
-        $config->method('getWebhookSecret')->willReturn('secret');
-        $config->method('getStoreId')->willReturn('st_1');
+        $config->method('getWebhookSecret')->willReturn($secret);
+        $config->method('getStoreId')->willReturn($storeId);
 
         $raw = $this->createMock(Raw::class);
         $raw->method('setHttpResponseCode')->willReturnCallback(function ($code) use ($raw) {
@@ -53,7 +54,7 @@ class IndexTest extends TestCase
         $factory = $this->createMock(RawFactory::class);
         $factory->method('create')->willReturn($raw);
 
-        (new Index($request, $factory, $session, $config))->execute();
+        (new Index($request, $factory, $session, new CustomerToken($config)))->execute();
     }
 
     public function testSignedInCustomerGetsAnAudBoundToken(): void
@@ -74,6 +75,16 @@ class IndexTest extends TestCase
         $this->assertSame(200, $this->code);
         $this->assertSame(['token' => ''], json_decode($this->body, true));
         $this->assertSame('no-store, private', $this->headers['Cache-Control']);
+    }
+
+    public function testAStoreThatIsNotConnectedAnswersAnEmptyToken(): void
+    {
+        foreach ([['', 'st_1'], ['secret', '']] as [$secret, $storeId]) {
+            $this->request('POST', true, $secret, $storeId);
+
+            $this->assertSame(200, $this->code);
+            $this->assertSame(['token' => ''], json_decode($this->body, true));
+        }
     }
 
     public function testGetNeverReturnsAToken(): void

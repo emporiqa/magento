@@ -42,7 +42,7 @@ class SyncPagesCommandTest extends TestCase
     public function testAsyncQueuesAndExits(): void
     {
         $this->fullSyncService->expects($this->once())->method('start')->with('pages')
-            ->willReturn($this->status('running'));
+            ->willReturn($this->statusRow('running'));
         $this->queueDrainer->expects($this->never())->method('processOne');
 
         $exitCode = $this->tester->execute(['--async' => true]);
@@ -53,10 +53,10 @@ class SyncPagesCommandTest extends TestCase
 
     public function testFollowsTheSyncUntilItCompletes(): void
     {
-        $this->fullSyncService->method('start')->willReturn($this->status('running'));
+        $this->fullSyncService->method('start')->willReturn($this->statusRow('running'));
         $this->fullSyncService->method('getStatus')->willReturnOnConsecutiveCalls(
-            $this->status('running', 1),
-            $this->status('completed', 2),
+            $this->statusRow('running', 1),
+            $this->statusRow('completed', 2),
         );
         $this->queueDrainer->expects($this->exactly(2))
             ->method('processOne')
@@ -70,8 +70,8 @@ class SyncPagesCommandTest extends TestCase
 
     public function testReportsAFailedSync(): void
     {
-        $this->fullSyncService->method('start')->willReturn($this->status('running'));
-        $failed = $this->status('failed', 1);
+        $this->fullSyncService->method('start')->willReturn($this->statusRow('running'));
+        $failed = $this->statusRow('failed', 1);
         $failed['error'] = '1 of 2 chunks failed, so the sync was not finalized.';
         $this->fullSyncService->method('getStatus')->willReturn($failed);
         $this->queueDrainer->method('processOne')
@@ -98,7 +98,7 @@ class SyncPagesCommandTest extends TestCase
     public function testStatusOption(): void
     {
         $this->fullSyncService->expects($this->never())->method('start');
-        $this->fullSyncService->method('getStatus')->willReturn($this->status('running', 1));
+        $this->fullSyncService->method('getStatus')->willReturn($this->statusRow('running', 1));
 
         $this->tester->execute(['--status' => true]);
 
@@ -108,7 +108,7 @@ class SyncPagesCommandTest extends TestCase
     public function testCancelOption(): void
     {
         $this->fullSyncService->expects($this->once())->method('cancel')->with('pages')
-            ->willReturn($this->status('cancelled'));
+            ->willReturn($this->statusRow('cancelled'));
 
         $this->assertSame(Command::SUCCESS, $this->tester->execute(['--cancel' => true]));
     }
@@ -116,7 +116,7 @@ class SyncPagesCommandTest extends TestCase
     /**
      * @return array<string, mixed>
      */
-    private function status(string $status, int $done = 0): array
+    private function statusRow(string $status, int $done = 0): array
     {
         return [
             'entity' => 'pages',

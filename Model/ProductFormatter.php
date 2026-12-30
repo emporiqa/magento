@@ -40,6 +40,20 @@ class ProductFormatter
     private const DISPLAY_TYPE_INCLUDING_TAX = 2;
     private const DISPLAY_TYPE_BOTH = 3;
 
+    /**
+     * Attribute inputs whose value is typed in rather than picked from options.
+     * Price inputs are left out on purpose: a store that hides its prices
+     * removes them from `prices` only.
+     */
+    private const TYPED_INPUTS = ['text', 'textarea', 'date', 'datetime', 'weight'];
+
+    /**
+     * Longest typed spec sent, in characters: enough for a full ingredient
+     * list. Emporiqa indexes a product and all its specs as one text of limited
+     * size, so documents pasted into text areas could keep it from being indexed.
+     */
+    private const MAX_SPEC_LENGTH = 2000;
+
     private ?object $salableQtyService = null;
 
     /** @var array<int, array{website_id: string, channel: string}> store view ID → metadata */
@@ -47,6 +61,9 @@ class ProductFormatter
 
     /** Store views that failed to format, counted across this instance's lifetime. */
     private int $formatErrorCount = 0;
+
+    /** @var array<string, true> Specs whose unread links are already in the log */
+    private array $loggedTexts = [];
 
     public function __construct(
         private Config $config,
@@ -393,6 +410,11 @@ class ProductFormatter
 
     /**
      * Format product deletion event — only identification_number needed.
+     *
+     * A product that is or was a configurable's variation is stored as
+     * variation-{id}, and its parent link can be gone by now (deleted before
+     * it in the same grid action), so both IDs are sent; an unknown one is a
+     * no-op in Emporiqa.
      */
     public function formatForDeletion(Product $product): array
     {
@@ -415,6 +437,11 @@ class ProductFormatter
             } catch (\Throwable $e) {
                 // If children can't be loaded (product being deleted), that's ok
             }
+        } else {
+            $events[] = [
+                'type' => 'product.deleted',
+                'data' => ['identification_number' => 'variation-' . $product->getId()],
+            ];
         }
 
         return $events;
@@ -640,7 +667,7 @@ class ProductFormatter
                     $configurableAttributes = $typeInstance->getConfigurableAttributesAsArray($storeProduct);
                     $langVariationNames = [];
                     foreach ($configurableAttributes as $attr) {
-                        $langVariationNames[] = $attr['label'] ?? $attr['attribute_code'] ?? '';
+                        $langVariationNames[] = $this->getOptionName($attr);
                     }
                     $variationAttrs[$language] = $langVariationNames;
 
@@ -833,11 +860,13 @@ class ProductFormatter
                         continue;
                     }
 
+                    // Before the options: it also resets their attributes' names to this store view.
+                    $parentSpecs = $this->getProductAttributes($storeParent);
                     $configurableAttributes = $typeInstance->getConfigurableAttributesAsArray($storeParent);
                     $variantAttributes = [];
                     foreach ($configurableAttributes as $attr) {
                         $attrCode = $attr['attribute_code'];
-                        $label = $attr['label'] ?? $attrCode;
+                        $label = $this->getOptionName($attr);
                         try {
                             $value = $storeChild->getAttributeText($attrCode);
                         } catch (\Throwable $e) {
@@ -858,10 +887,7 @@ class ProductFormatter
                     if ($link !== null) {
                         $links[$language] = $link;
                     }
-                    $merged = array_merge(
-                        $this->getProductAttributes($storeParent),
-                        $variantAttributes
-                    );
+                    $merged = array_replace($parentSpecs, $variantAttributes);
                     $attributes[$language] = $merged ?: (object) [];
 
                     $newPrices = $this->buildPriceEntries($storeChild, $storeId, $seenCurrencies);
@@ -1260,12 +1286,22 @@ class ProductFormatter
      */
     private function renderDescription(Product $product): string
     {
-        $html = (string) $product->getDescription();
+        return $this->getStorefrontUrl()->typedLinks(
+            $this->stripHtmlForText(
+                $this->renderAttribute($product, (string) $product->getDescription(), 'description')
+            ),
+            (int) $this->storeManager->getStore()->getId(),
+            ['product_id' => $product->getId(), 'attribute' => 'description']
+        );
+    }
+
+    private function renderAttribute(Product $product, string $html, string $code): string
+    {
         if ($html === '' || $this->outputHelper === null || $this->appState === null) {
-            return $this->stripHtmlForText($html);
+            return $html;
         }
 
-        $render = fn (): string => (string) $this->outputHelper->productAttribute($product, $html, 'description');
+        $render = fn (): string => (string) $this->outputHelper->productAttribute($product, $html, $code);
         try {
             $area = $this->appState->getAreaCode();
         } catch (LocalizedException $e) {
@@ -1278,10 +1314,10 @@ class ProductFormatter
         if (str_starts_with($rendered, 'Error filtering template')
             || $rendered === (string) __("We're sorry, an error has occurred while generating this content.")
         ) {
-            throw new \RuntimeException('Rendering the description failed: ' . mb_substr($rendered, 0, 300));
+            throw new \RuntimeException("Rendering the $code failed: " . mb_substr($rendered, 0, 300));
         }
 
-        return $this->stripHtmlForText($rendered);
+        return $rendered;
     }
 
     /**
@@ -1635,7 +1671,13 @@ class ProductFormatter
         }
 
         try {
-            $value = $product->getAttributeText($attrCode);
+            /** @var \Magento\Catalog\Model\ResourceModel\Product $resource */
+            $resource = $product->getResource();
+            $attribute = $resource->getAttribute($attrCode);
+            // A text attribute has no option label: its value is the brand.
+            $value = $attribute && $attribute->usesSource()
+                ? $product->getAttributeText($attrCode)
+                : $product->getData($attrCode);
         } catch (\Throwable $e) {
             return null;
         }
@@ -1647,9 +1689,23 @@ class ProductFormatter
         return null;
     }
 
+    /**
+     * A variation option's name as the product page shows it. `label` is a copy
+     * of the attribute's admin label, the same in every store view.
+     *
+     * @param array<string, mixed> $attribute From getConfigurableAttributesAsArray()
+     */
+    private function getOptionName(array $attribute): string
+    {
+        $name = ($attribute['store_label'] ?? '') ?: $attribute['label'] ?? $attribute['attribute_code'] ?? '';
+
+        return (string) $name;
+    }
+
     private function getProductAttributes(Product $product): array
     {
         $attributes = [];
+        $typedSpecs = [];
         $skipCodes = ['name', 'description', 'short_description', 'sku', 'price', 'special_price',
             'image', 'small_image', 'thumbnail', 'url_key', 'status', 'visibility',
             'tax_class_id', 'weight', 'category_ids'];
@@ -1660,11 +1716,24 @@ class ProductFormatter
         }
 
         foreach ($product->getAttributes() as $attribute) {
+            // Magento shares one attribute object across the store views of a
+            // process, with the label of the one that loaded it first. Without
+            // it, getStoreLabel() looks the label up for the current store view.
+            $attribute->unsetData('store_label');
+
             $code = $attribute->getAttributeCode();
             if (in_array($code, $skipCodes, true)) {
                 continue;
             }
             if (!$attribute->getIsVisibleOnFront()) {
+                continue;
+            }
+
+            if (!$attribute->usesSource() && in_array($attribute->getFrontendInput(), self::TYPED_INPUTS, true)) {
+                $spec = $this->getTypedSpec($product, $attribute);
+                if ($spec !== '') {
+                    $typedSpecs[$attribute->getStoreLabel() ?: $code] ??= $spec;
+                }
                 continue;
             }
 
@@ -1679,7 +1748,127 @@ class ProductFormatter
             }
         }
 
-        return $attributes;
+        return $attributes + $typedSpecs;
+    }
+
+    /**
+     * What the storefront's "More Information" table shows for a text, text
+     * area, date or decimal attribute, as plain text. Empty when it has no value.
+     */
+    private function getTypedSpec(Product $product, object $attribute): string
+    {
+        $code = $attribute->getAttributeCode();
+        try {
+            $value = $attribute->getFrontend()->getValue($product);
+            if (!is_scalar($value) && !$value instanceof \Stringable) {
+                return '';
+            }
+            $value = trim((string) $value);
+
+            // The database pads decimals with zeros ("12.500000") and dates with a midnight time.
+            if ($attribute->getBackendType() === 'decimal' && is_numeric($value)) {
+                return str_contains($value, '.') ? rtrim(rtrim($value, '0'), '.') : $value;
+            }
+            if ($attribute->getBackendType() === 'datetime') {
+                return (string) preg_replace('/^(\d{4}-\d{2}-\d{2}) 00:00:00$/', '$1', $value);
+            }
+
+            // Page Builder keeps the HTML of its "HTML Code" element escaped.
+            if ((str_contains($value, '{{') || str_contains($value, 'data-content-type="html"'))
+                && $attribute->getData('is_wysiwyg_enabled')
+                && $attribute->getData('is_html_allowed_on_front')
+            ) {
+                $value = $this->renderAttribute($product, $value, $code);
+            }
+
+            return $this->specToText($value, ['product_id' => $product->getId(), 'attribute' => $code]);
+        } catch (\Throwable $e) {
+            $this->logger->warning('Emporiqa: a product attribute could not be read and was not sent', [
+                'product_id' => $product->getId(),
+                'attribute' => $code,
+                'error' => $e->getMessage(),
+            ]);
+            return '';
+        }
+    }
+
+    /**
+     * Plain text of a spec: a link becomes "text (address)", rows and
+     * paragraphs become lines. "<40 dB" is text, so strip_tags() is only the last resort.
+     *
+     * @param array<string, mixed> $context For the log
+     */
+    private function specToText(string $html, array $context): string
+    {
+        $storeId = (int) $this->storeManager->getStore()->getId();
+        // One invalid byte would make the /u patterns below drop the whole text.
+        $html = $this->stripHtmlForText(mb_scrub($html, 'UTF-8'));
+        $text = preg_replace_callback(
+            // A link that is never closed ends at the next one, so it is only a tag.
+            '#(<a\s' . StorefrontUrl::TAG_REST . ')((?:[^<]++|<(?!/?a[\s>]))*+)</a\s*+>#i',
+            function (array $link) use ($storeId, $context): string {
+                $href = $this->getStorefrontUrl()->hrefOf($link[1]);
+                $url = $this->getStorefrontUrl()->typedUrl($href, $storeId, $context);
+                $label = trim((string) preg_replace('#</?[a-z]' . StorefrontUrl::TAG_REST . '#i', '', $link[2]));
+                $isLabelled = $label !== '' && $this->decodeEntities($label) !== $href;
+                if ($url === null) {
+                    return $isLabelled ? $link[2] : '';
+                }
+                // The whole text is decoded and cleared of tags below.
+                $url = str_replace(['&', '<'], ['&amp;', '&lt;'], $url);
+
+                return $isLabelled ? "$label ($url)" : $url;
+            },
+            $html
+        );
+        if ($text === null) {
+            $this->logUnreadLinks($context);
+            $text = $html;
+        }
+        $text = preg_replace(
+            [
+                '#</?(?:br|hr|p|div|h[1-6]|ul|ol|li|dl|dt|dd|table|tr|blockquote|pre|section)\b'
+                    . StorefrontUrl::TAG_REST . '#i',
+                '#</?t[dh]\b' . StorefrontUrl::TAG_REST . '#i',
+                '#</?[a-z]' . StorefrontUrl::TAG_REST . '#i',
+            ],
+            ["\n", ' ', ''],
+            $text
+        ) ?? strip_tags($text);
+        $text = $this->decodeEntities($text);
+        $text = trim((string) preg_replace(['/[^\S\n]+/u', '/ ?\n\s*/u'], [' ', "\n"], $text));
+
+        if (mb_strlen($text) <= self::MAX_SPEC_LENGTH) {
+            return $text;
+        }
+
+        // Drop the last word, which may be half an address. Languages written
+        // without spaces have no such word, hence the bound.
+        $text = mb_substr($text, 0, self::MAX_SPEC_LENGTH);
+        return preg_replace('/\s+\S{0,300}$/u', '', $text) . '…';
+    }
+
+    /**
+     * Once per text: a product's specs are read again for each variation and store view.
+     *
+     * @param array<string, mixed> $context
+     * @return void
+     */
+    private function logUnreadLinks(array $context): void
+    {
+        $text = implode('|', $context);
+        if (!isset($this->loggedTexts[$text])) {
+            $this->loggedTexts[$text] = true;
+            $this->logger->warning(
+                'Emporiqa: the links in a spec could not be read; it was sent without their addresses',
+                $context + ['error' => preg_last_error_msg()]
+            );
+        }
+    }
+
+    private function decodeEntities(string $text): string
+    {
+        return html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
     }
 
     private function getStorefrontUrl(): StorefrontUrl

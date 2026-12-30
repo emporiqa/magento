@@ -4,8 +4,7 @@ declare(strict_types=1);
 
 namespace Emporiqa\ChatAssistant\Controller\Token;
 
-use Emporiqa\ChatAssistant\Model\Config;
-use Emporiqa\ChatAssistant\Model\Signature;
+use Emporiqa\ChatAssistant\Model\CustomerToken;
 use Magento\Customer\Model\Session as CustomerSession;
 use Magento\Framework\App\Action\HttpGetActionInterface;
 use Magento\Framework\App\Action\HttpPostActionInterface;
@@ -29,18 +28,15 @@ class Index implements HttpPostActionInterface, HttpGetActionInterface, CsrfAwar
         private HttpRequest $request,
         private RawFactory $rawFactory,
         private CustomerSession $customerSession,
-        private Config $config,
+        private CustomerToken $customerToken,
     ) {}
 
     public function execute(): Raw
     {
         $isPost = $this->request->getMethod() === 'POST';
-        $token = '';
-        $secret = $this->config->getWebhookSecret();
-        $storeId = $this->config->getStoreId();
-        if ($isPost && $secret !== '' && $storeId !== '' && $this->customerSession->isLoggedIn()) {
-            $token = Signature::userToken((string) $this->customerSession->getCustomerId(), $secret, $storeId);
-        }
+        $token = $isPost && $this->customerSession->isLoggedIn()
+            ? $this->customerToken->sign((string) $this->customerSession->getCustomerId())
+            : '';
 
         $result = $this->rawFactory->create();
         $result->setHttpResponseCode($isPost ? 200 : 405);

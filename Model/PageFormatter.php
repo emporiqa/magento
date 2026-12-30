@@ -100,12 +100,13 @@ class PageFormatter
                     }
 
                     $titles[$language] = $storePage->getTitle();
-                    $contents[$language] = $content;
+                    $context = ['page_id' => $pageId, 'store_id' => $storeId];
+                    $contents[$language] = $this->storefrontUrl->typedLinks($content, (int) $storeId, $context);
 
                     $link = $this->storefrontUrl->pageUrl(
                         (int) $storeId,
                         (string) $storePage->getIdentifier(),
-                        ['page_id' => $pageId, 'store_id' => $storeId],
+                        $context,
                     );
                     if ($link !== null) {
                         $links[$language] = $link;

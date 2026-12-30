@@ -69,6 +69,35 @@ class EventBuilder
     }
 
     /**
+     * The products these events bring to Emporiqa that no longer exist in Magento.
+     *
+     * @param array<int, array<string, mixed>> $events
+     * @return int[]
+     */
+    public function findDeletedProductIds(array $events): array
+    {
+        $ids = [];
+        foreach ($events as $event) {
+            $number = (string) ($event['data']['identification_number'] ?? '');
+            if ($event['type'] !== 'product.deleted'
+                && preg_match('/^(?:product|variation)-(\d+)$/', $number, $match) === 1
+            ) {
+                $ids[] = (int) $match[1];
+            }
+        }
+        if (empty($ids)) {
+            return [];
+        }
+
+        // The table itself: an extension can hide products from collections.
+        /** @var \Magento\Catalog\Model\ResourceModel\Product $resource */
+        $resource = $this->productCollectionFactory->create()->getEntity();
+        $rows = $resource->getProductsSku($ids);
+
+        return array_values(array_diff($ids, array_map('intval', array_column($rows, 'entity_id'))));
+    }
+
+    /**
      * @param int[] $ids
      * @return array{events: array<int, array<string, mixed>>, failed: array<string, string>}
      */

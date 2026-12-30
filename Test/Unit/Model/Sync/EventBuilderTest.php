@@ -11,6 +11,7 @@ use Emporiqa\ChatAssistant\Model\Sync\RunTracker;
 use Magento\Catalog\Api\ProductRepositoryInterface;
 use Magento\Catalog\Model\Product;
 use Magento\Catalog\Model\Product\Attribute\Source\Status;
+use Magento\Catalog\Model\ResourceModel\Product as ProductResource;
 use Magento\Catalog\Model\ResourceModel\Product\Collection as ProductCollection;
 use Magento\Catalog\Model\ResourceModel\Product\CollectionFactory as ProductCollectionFactory;
 use Magento\Cms\Api\PageRepositoryInterface;
@@ -300,6 +301,50 @@ class EventBuilderTest extends TestCase
         $built = $this->builder->buildForFullSync('products', [1, 2]);
 
         $this->assertCount(1, $built['events']);
+    }
+
+    public function testProductsDeletedAfterTheirEventsWereBuiltAreFound(): void
+    {
+        $event = fn (string $type, string $id): array => ['type' => $type, 'data' => ['identification_number' => $id]];
+        $this->productTableHas([7, 42], [7, 41, 42]);
+
+        $this->assertSame([41], $this->builder->findDeletedProductIds([
+            $event('product.updated', 'product-7'),
+            $event('product.updated', 'variation-41'),
+            $event('product.created', 'variation-42'),
+            $event('product.deleted', 'variation-43'),
+        ]));
+    }
+
+    /** Called deleted, it would be loaded, sent and looked up again without end. */
+    public function testAProductAnExtensionHidesFromCollectionsIsNotDeleted(): void
+    {
+        $this->productTableHas([7], [7])->method('getAllIds')->willReturn([]);
+
+        $this->assertSame([], $this->builder->findDeletedProductIds(
+            [['type' => 'product.updated', 'data' => ['identification_number' => 'product-7']]]
+        ));
+    }
+
+    private function productTableHas(array $found, array $asked): ProductCollection&MockObject
+    {
+        $rows = array_map(fn (int $id): array => ['entity_id' => (string) $id, 'sku' => "sku-$id"], $found);
+        $resource = $this->createMock(ProductResource::class);
+        $resource->expects($this->once())->method('getProductsSku')->with($asked)->willReturn($rows);
+        $collection = $this->createMock(ProductCollection::class);
+        $collection->method('getEntity')->willReturn($resource);
+        $this->productCollectionFactory->method('create')->willReturn($collection);
+
+        return $collection;
+    }
+
+    public function testADeleteAloneNeedsNoLookup(): void
+    {
+        $this->productCollectionFactory->expects($this->never())->method('create');
+
+        $this->assertSame([], $this->builder->findDeletedProductIds(
+            [['type' => 'product.deleted', 'data' => ['identification_number' => 'product-43']]]
+        ));
     }
 
     public function testLivePageThatNoLongerExistsIsDeleted(): void

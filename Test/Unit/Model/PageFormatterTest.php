@@ -187,6 +187,42 @@ class PageFormatterTest extends TestCase
         $this->assertSame(['base' => ['en-us' => '<p>How can we help?</p>']], $events[0]['data']['contents']);
     }
 
+    public function testLinksInThePageFollowTheStorefrontBaseUrl(): void
+    {
+        $storeManager = $this->createMock(StoreManagerInterface::class);
+        $store = $this->createMock(Store::class);
+        $store->method('getBaseUrl')->willReturnCallback(
+            fn ($type = 'link') => 'https://shop.test/' . ($type === 'media' ? 'media/' : '')
+        );
+        $storeManager->method('getStore')->willReturn($store);
+        $filter = $this->createMock(Filter::class);
+        $filter->method('filter')->willReturnArgument(0);
+        $filterProvider = $this->createMock(FilterProvider::class);
+        $filterProvider->method('getPageFilter')->willReturn($filter);
+        $formatter = new PageFormatter(
+            $this->config,
+            $this->pageRepository,
+            $this->createMock(Emulation::class),
+            $filterProvider,
+            $this->createMock(LoggerInterface::class),
+            $this->frontendState(),
+            $this->storefrontUrl($storeManager, [1 => 'https://www.front.test']),
+        );
+        $page = $this->createPageMock(
+            8,
+            'Help',
+            'help',
+            '<p><a href="/returns">Returns</a>, <a href="/media/form.pdf">form</a></p>'
+        );
+        $this->pageRepository->method('getById')->willReturn($page);
+
+        $this->assertSame(
+            '<p><a href="https://www.front.test/returns">Returns</a>,'
+            . ' <a href="https://shop.test/media/form.pdf">form</a></p>',
+            $formatter->format($page)[0]['data']['contents']['']['en-us']
+        );
+    }
+
     public function testFormatForDeletion(): void
     {
         $page = $this->createPageMock(15);

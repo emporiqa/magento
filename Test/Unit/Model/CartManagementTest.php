@@ -21,8 +21,10 @@ use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Quote\Api\CartRepositoryInterface;
 use Magento\Quote\Model\Quote;
 use Magento\Quote\Model\Quote\Address;
+use Magento\Quote\Model\Quote\Item as QuoteItem;
 use Magento\Store\Model\Store;
 use Magento\Store\Model\StoreManagerInterface;
+use Magento\Tax\Model\Config as TaxConfig;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
@@ -36,6 +38,9 @@ use Psr\Log\LoggerInterface;
  * could add from the storefront: a product on that store's website,
  * enabled, visible itself or through a visible configurable parent on that
  * website (never just the first parent id).
+ *
+ * And that an update or removal changes the line the shopper means, or none,
+ * and that the chat shows the prices of the cart page.
  */
 class CartManagementTest extends TestCase
 {
@@ -54,6 +59,11 @@ class CartManagementTest extends TestCase
     /** @var array<int, \Magento\Quote\Model\Quote\Item> */
     private array $items = [];
     private StorefrontUrl&MockObject $storefrontUrl;
+    private TaxConfig&MockObject $taxConfig;
+    /** @var int[] */
+    private array $removed = [];
+    /** @var array<int, float> line id => new quantity */
+    private array $changed = [];
     /** @var string[] */
     private array $quoteSteps = [];
 
@@ -88,6 +98,10 @@ class CartManagementTest extends TestCase
             $this->quoteSteps[] = 'totals';
             return $this->quote;
         });
+        $this->quote->method('removeItem')->willReturnCallback(function ($itemId) {
+            $this->removed[] = $itemId;
+            return $this->quote;
+        });
         $checkoutSession = $this->createMock(CheckoutSession::class);
         $checkoutSession->method('getQuote')->willReturn($this->quote);
 
@@ -118,6 +132,7 @@ class CartManagementTest extends TestCase
             $configurableResource,
             new StorefrontProducts($products, $storeManager),
             $this->storefrontUrl = $this->createMock(StorefrontUrl::class),
+            $this->taxConfig = $this->createMock(TaxConfig::class),
         );
     }
 
@@ -144,7 +159,13 @@ class CartManagementTest extends TestCase
 
     private function add(string $variationId): array
     {
-        $body = (string) json_encode(['items' => [['variation_id' => $variationId, 'quantity' => 1]]]);
+        $this->givenBody(['items' => [['variation_id' => $variationId, 'quantity' => 1]]]);
+
+        return $this->cartManagement->addItems();
+    }
+
+    private function givenBody(array $body): void
+    {
         $this->request->method('getHeader')->willReturnCallback(
             fn (string $name) => match ($name) {
                 'Content-Type' => 'application/json',
@@ -155,9 +176,32 @@ class CartManagementTest extends TestCase
         $this->request->method('getCookie')->willReturnCallback(
             fn ($name = null, $default = null) => $name === 'form_key' ? 'abc123' : $default
         );
-        $this->request->method('getContent')->willReturn($body);
+        $this->request->method('getContent')->willReturn((string) json_encode($body));
+    }
 
-        return $this->cartManagement->addItems();
+    /**
+     * A cart line. Its children are the chosen variation of a configurable
+     * product or the parts of a bundle.
+     *
+     * @param int[] $childIds
+     */
+    private function line(int $lineId, int $productId, string $type = 'simple', array $childIds = []): QuoteItem&MockObject
+    {
+        $line = $this->getMockBuilder(QuoteItem::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['getProduct', 'getProductType', 'getChildren', 'getCalculationPrice', 'getQty', 'setQty', 'getName', 'getId'])
+            ->addMethods(['getProductId', 'getPriceInclTax'])
+            ->getMock();
+        $line->method('getId')->willReturn($lineId);
+        $line->method('getProductId')->willReturn($productId);
+        $line->method('getProductType')->willReturn($type);
+        $line->method('getChildren')->willReturn(array_map(fn (int $id) => $this->line(0, $id), $childIds));
+        $line->method('getQty')->willReturn(1);
+        $line->method('setQty')->willReturnCallback(function ($qty) use ($line, $lineId) {
+            $this->changed[$lineId] = $qty;
+            return $line;
+        });
+        return $line;
     }
 
     public function testAProductOfAnotherWebsiteIsRefused(): void
@@ -327,7 +371,7 @@ class CartManagementTest extends TestCase
             ->willReturn('https://www.shop.test/blue-chair');
         $item = $this->getMockBuilder(\Magento\Quote\Model\Quote\Item::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['getProduct', 'getChildren', 'getPrice', 'getQty', 'getName'])
+            ->onlyMethods(['getProduct', 'getProductType', 'getCalculationPrice', 'getQty', 'getName'])
             ->addMethods(['getProductId'])
             ->getMock();
         $item->method('getProduct')->willReturn($product);
@@ -350,7 +394,7 @@ class CartManagementTest extends TestCase
         $product->method('getData')->willReturnCallback(fn ($key = '') => $data[$key] ?? null);
         $item = $this->getMockBuilder(\Magento\Quote\Model\Quote\Item::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['getProduct', 'getChildren', 'getPrice', 'getQty', 'getName'])
+            ->onlyMethods(['getProduct', 'getProductType', 'getCalculationPrice', 'getQty', 'getName'])
             ->addMethods(['getProductId'])
             ->getMock();
         $item->method('getProduct')->willReturn($product);
@@ -383,5 +427,110 @@ class CartManagementTest extends TestCase
                 null,
             ],
         ];
+    }
+
+    /**
+     * Lines: [line id, product id, type, child product ids]. Expected: the
+     * line the request changes, or null when it must change nothing.
+     *
+     * @dataProvider lineCases
+     */
+    public function testUpdateAndRemoveChangeTheLineMeantOrNone(array $lines, array $request, ?int $expected): void
+    {
+        $this->items = array_map(fn (array $line) => $this->line(...$line), $lines);
+        $this->givenBody($request + ['quantity' => 3]);
+
+        $updated = $this->cartManagement->updateItem();
+        $removed = $this->cartManagement->removeItem();
+
+        if ($expected === null) {
+            $refused = ['success' => false, 'error' => 'Item not found in cart'];
+            $this->assertSame([$refused, $refused], [$updated, $removed]);
+            $this->assertSame([[], []], [$this->changed, $this->removed]);
+            return;
+        }
+        $this->assertSame([true, true], [$updated['success'], $removed['success']]);
+        $this->assertSame([[$expected => 3.0], [$expected]], [$this->changed, $this->removed]);
+    }
+
+    public static function lineCases(): array
+    {
+        $bundle = [1, 50, 'bundle', [10, 11]];
+        $part = [2, 10];
+        $blue = [1, 20, 'configurable', [21]];
+        $black = [2, 20, 'configurable', [22]];
+        $blueAlone = [3, 21];
+
+        return [
+            'a bundle and its part: the part' =>
+                [[$bundle, $part], ['product_id' => 'product-10', 'variation_id' => 'variation-10'], 2],
+            'a bundle and its part: the bundle' =>
+                [[$bundle, $part], ['product_id' => 'product-50', 'variation_id' => 'variation-50'], 1],
+            'only the bundle: its part is not in the cart' =>
+                [[$bundle], ['product_id' => 'product-10', 'variation_id' => 'variation-10'], null],
+            'two bundles of one product with different options' =>
+                [[$bundle, [2, 50, 'bundle', [12]]], ['product_id' => 'product-50', 'variation_id' => 'variation-50'], null],
+            'two bundles that share their first part' =>
+                [[$bundle, [2, 51, 'bundle', [10]]], ['product_id' => 'product-51', 'variation_id' => 'variation-51'], 2],
+            'a variation, and the same one added alone: the configurable' =>
+                [[$blue, $blueAlone], ['product_id' => 'product-20', 'variation_id' => 'variation-21'], 1],
+            'a variation, and the same one added alone: the single one' =>
+                [[$blue, $blueAlone], ['product_id' => 'product-21', 'variation_id' => 'variation-21'], 3],
+            'a variation, and the same one added alone: no product named' =>
+                [[$blue, $blueAlone], ['variation_id' => 'variation-21'], null],
+            'two variations of one product: the second' =>
+                [[$blue, $black], ['product_id' => 'product-20', 'variation_id' => 'variation-22'], 2],
+            'two variations of one product: only the product named' =>
+                [[$blue, $black], ['product_id' => 'product-20', 'variation_id' => 'product-20'], null],
+            'one variation, only the product named' =>
+                [[$blue, $part], ['product_id' => 'product-20', 'variation_id' => 'product-20'], 1],
+            'a variation, no product named' =>
+                [[$blue, $black], ['variation_id' => '22'], 2],
+            'products of a grouped product' =>
+                [[[1, 10, 'grouped'], [2, 11, 'grouped']], ['product_id' => 'product-11', 'variation_id' => 'variation-11'], 2],
+            'one product with two sets of custom options' =>
+                [[[1, 10], [2, 10]], ['product_id' => 'product-10', 'variation_id' => 'variation-10'], null],
+            'not in the cart' =>
+                [[$part], ['product_id' => 'product-99', 'variation_id' => 'variation-99'], null],
+        ];
+    }
+
+    /**
+     * What the cart sends for a line is what an update or removal sends back.
+     */
+    public function testTheCartNamesTheVariationOfAConfigurableOnly(): void
+    {
+        $this->items = [
+            $this->line(1, 20, 'configurable', [21]),
+            $this->line(2, 50, 'bundle', [10, 11]),
+            $this->line(3, 10, 'grouped'),
+        ];
+
+        $items = $this->cartManagement->getCart()['cart']['items'];
+
+        $this->assertSame(
+            [['product-20', 'variation-21'], ['product-50', 'variation-50'], ['product-10', 'variation-10']],
+            array_map(fn (array $item) => [$item['product_id'], $item['variation_id']], $items)
+        );
+    }
+
+    /**
+     * getCalculationPrice() is Magento's price per piece in the cart's
+     * currency without tax, not rounded; getPrice() is in the shop's base currency.
+     *
+     * @testWith [false, false, 84.03]
+     *           [true, false, 100]
+     *           [false, true, 100]
+     */
+    public function testThePricePerPieceFollowsTheCartDisplaySetting(bool $inclTax, bool $both, float $expected): void
+    {
+        $this->taxConfig->method('displayCartPricesInclTax')->with(1)->willReturn($inclTax);
+        $this->taxConfig->method('displayCartPricesBoth')->with(1)->willReturn($both);
+        $line = $this->line(1, 10);
+        $line->method('getCalculationPrice')->willReturn(84.0336);
+        $line->method('getPriceInclTax')->willReturn(100.0);
+        $this->items = [$line];
+
+        $this->assertSame($expected, $this->cartManagement->getCart()['cart']['items'][0]['unit_price']);
     }
 }

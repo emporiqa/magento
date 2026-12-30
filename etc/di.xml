@@ -7,6 +7,8 @@
                 type="Emporiqa\ChatAssistant\Model\CartManagement"/>
     <preference for="Emporiqa\ChatAssistant\Api\ActionsInterface"
                 type="Emporiqa\ChatAssistant\Model\Actions\RestActions"/>
+    <preference for="Emporiqa\ChatAssistant\Api\CustomerTokenManagementInterface"
+                type="Emporiqa\ChatAssistant\Model\CustomerTokenManagement"/>
     <!-- WebhookClient logger -->
     <type name="Emporiqa\ChatAssistant\Model\WebhookClient">
         <arguments>
