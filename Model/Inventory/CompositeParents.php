@@ -10,8 +10,8 @@ use Magento\Catalog\Model\ProductTypes\ConfigInterface;
 
 /**
  * The bundle and grouped products a product is part of. Their availability
- * follows their children's stock (ProductFormatter::getCompositeStockInfo),
- * so a child's stock change must re-send them too.
+ * and price follow their children's (ProductFormatter::getCompositeStockInfo),
+ * so a child's change must re-send them too.
  *
  * The type models are looked up through Magento's product type
  * configuration, so the module does not depend on Magento_Bundle or
@@ -26,10 +26,15 @@ class CompositeParents
     ) {}
 
     /**
+     * @param int[] $childIds
      * @return int[]
      */
-    public function ofChild(int $childId): array
+    public function ofChildren(array $childIds): array
     {
+        if (empty($childIds)) {
+            return [];
+        }
+
         $ids = [];
         foreach (ProductFormatter::COMPOSITE_TYPES as $type) {
             $model = $this->typeConfig->getType($type)['model'] ?? null;
@@ -37,7 +42,7 @@ class CompositeParents
                 continue;
             }
             try {
-                $parents = (array) $this->typePool->get($model)->getParentIdsByChild($childId);
+                $parents = (array) $this->typePool->get($model)->getParentIdsByChild($childIds);
             } catch (\Throwable $e) {
                 continue;
             }

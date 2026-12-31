@@ -52,6 +52,34 @@ class RunTrackerTest extends TestCase
         $this->assertSame([], $tracker->findWaitingLiveProductIds([]));
     }
 
+    public function testIdsSentSinceAreReadFromBothQueues(): void
+    {
+        $select = $this->createMock(Select::class);
+        foreach (['from', 'joinInner', 'where'] as $method) {
+            $select->method($method)->willReturnSelf();
+        }
+        $connection = $this->createMock(AdapterInterface::class);
+        $connection->method('select')->willReturn($select);
+        $stock = json_encode(['events' => [
+            ['type' => 'product.availability', 'data' => ['identification_number' => 'variation-41', 'sku' => 'page-9']],
+            ['type' => 'page.deleted', 'data' => ['identification_number' => 'page-3']],
+        ]]);
+        $connection->method('fetchAll')->willReturn([
+            ['name' => 'emporiqa.sync.live.queue', 'body' => json_encode('v1|live|products|-|0|0|0|-|7,8')],
+            ['name' => 'emporiqa.sync.live.queue', 'body' => json_encode('v1|live|pages|-|0|0|0|-|9')],
+            ['name' => 'emporiqa.sync.live.queue', 'body' => 'not a sync message'],
+            ['name' => 'emporiqa.webhook.queue', 'body' => json_encode($stock)],
+        ]);
+        $resource = $this->createMock(ResourceConnection::class);
+        $resource->method('getConnection')->willReturn($connection);
+        $resource->method('getTableName')->willReturnArgument(0);
+        $tracker = new RunTracker($resource);
+
+        $this->assertSame([7, 41], $tracker->findIdsSentSince('products', [7, 9, 3, 41], 5));
+        $this->assertSame([9, 3], $tracker->findIdsSentSince('pages', [7, 9, 3, 41], 5));
+        $this->assertSame([], $tracker->findIdsSentSince('products', [], 5));
+    }
+
     /**
      * @param array{found: int, done: int, failed: int, pending: int, stale: int[]} $stats
      */

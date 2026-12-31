@@ -19,6 +19,8 @@ use Magento\Customer\Model\AddressFactory;
 use Magento\Customer\Model\Config\Share;
 use Magento\Customer\Model\Session as CustomerSession;
 use Magento\Framework\App\Area;
+use Magento\Framework\App\ObjectManager;
+use Magento\Framework\App\State;
 use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Store\Api\Data\StoreInterface;
 use Magento\Store\Model\App\Emulation;
@@ -63,6 +65,7 @@ class CustomerPrices
         private Emulation $emulation,
         private CustomerSession $customerSession,
         private StorefrontProducts $storefrontProducts,
+        private ?State $appState = null,
     ) {}
 
     /**
@@ -103,21 +106,25 @@ class CustomerPrices
         $currency = $this->currency($store, strtoupper($this->text($payload, 'currency')));
         $audience = $this->audience($customer, strtoupper($this->text($payload, 'country')));
 
-        $products = [];
         $previousGroup = $this->customerSession->getData('customer_group_id');
         $this->emulation->startEnvironmentEmulation($storeId, Area::AREA_FRONTEND, true);
         try {
             // The pricing framework (configurable and bundle prices) reads the
             // group from the session, not the product.
             $this->customerSession->setCustomerGroupId($audience->groupId);
-            foreach ($requested as $key => [$kind, $id]) {
-                $entry = $kind === 'variation'
-                    ? $this->variationEntry($id, $storeId, $currency, $audience)
-                    : $this->productEntry($id, $storeId, $currency, $audience);
-                if ($entry !== null) {
-                    $products[$key] = $entry;
+            $products = $this->inStorefrontArea(function () use ($requested, $storeId, $currency, $audience): array {
+                $products = [];
+                foreach ($requested as $key => [$kind, $id]) {
+                    $entry = $kind === 'variation'
+                        ? $this->variationEntry($id, $storeId, $currency, $audience)
+                        : $this->productEntry($id, $storeId, $currency, $audience);
+                    if ($entry !== null) {
+                        $products[$key] = $entry;
+                    }
                 }
-            }
+
+                return $products;
+            });
         } finally {
             if ($previousGroup === null) {
                 $this->customerSession->getData('customer_group_id', true);
@@ -143,6 +150,24 @@ class CustomerPrices
         }
 
         return ['status' => 'found', 'data' => $data];
+    }
+
+    /**
+     * From Magento 2.4.9 the session answers "guest" in the REST area, whatever
+     * group it holds, so the prices are read as on the storefront.
+     */
+    private function inStorefrontArea(\Closure $prices): array
+    {
+        $this->appState ??= ObjectManager::getInstance()->get(State::class);
+
+        return $this->appState->emulateAreaCode(Area::AREA_FRONTEND, function () use ($prices): array {
+            try {
+                return $prices();
+            } catch (\Error $e) {
+                // Up to Magento 2.4.6 the emulated area stays set after an \Error.
+                throw new \ErrorException($e->getMessage(), 0, E_ERROR, $e->getFile(), $e->getLine(), $e);
+            }
+        });
     }
 
     public function customerId(array $payload): int

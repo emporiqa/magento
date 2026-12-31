@@ -104,7 +104,8 @@
                 </field>
                 <field id="webhook_url" translate="label comment" type="text" sortOrder="40" showInDefault="1" showInWebsite="0" showInStore="0">
                     <label>Webhook URL</label>
-                    <comment>Only change this if you are running a custom Emporiqa instance.</comment>
+                    <backend_model>Emporiqa\ChatAssistant\Model\Config\Backend\WebhookUrl</backend_model>
+                    <comment>Keep the default, https://emporiqa.com/webhooks/sync. Your storefront also loads the chat from this host, so only addresses on emporiqa.com are accepted here.</comment>
                     <validate>required-entry validate-url</validate>
                 </field>
                 <field id="batch_size" translate="label comment" type="text" sortOrder="50" showInDefault="1" showInWebsite="0" showInStore="0">

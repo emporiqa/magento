@@ -65,7 +65,7 @@ To remove a module installed with Composer and everything it stored (its setting
 
 **Set it up and run it from Claude or ChatGPT:** connect Claude, ChatGPT (as a custom connector) or any app that supports MCP connectors, and it creates your store, sets up the chat and walks you through the install. Later it tells you how each store is doing, who is waiting for your team and what customers emailed, and changes your settings; nothing on a live store changes before your yes ([Claude and ChatGPT connector](https://emporiqa.com/claude-chatgpt-connector/), [how to connect it](https://emporiqa.com/docs/ai-assistants/)). You install the module and press Go live yourself.
 
-**Prefer to paste credentials yourself?** Open **Stores > Configuration > Emporiqa > Chat Assistant** and expand **Manual credentials (advanced)**. Paste a **Store ID** and **Connection Secret** from your Emporiqa dashboard under **Settings > Integration**. Use this path when the one-click handshake cannot finish (corporate proxy, no outbound HTTPS from the admin, or restoring a backup). Either way, the module ends up with a Store ID and Connection Secret saved.
+**Prefer to paste credentials yourself?** Open **Stores > Configuration > Emporiqa > Chat Assistant** and expand **Manual credentials (advanced)**. Paste a **Store ID** and **Connection Secret** from your Emporiqa dashboard under **Settings > Integration**. Use this path when the one-click handshake cannot finish (corporate proxy, no outbound HTTPS from the admin, or restoring a backup). Either way, the module ends up with a Store ID and Connection Secret saved. On the command line, set the secret with `bin/magento config:set emporiqa/manual_credentials/webhook_secret`, which stores it encrypted; written to `emporiqa/general/webhook_secret` it stays plain text and Emporiqa refuses the requests.
 
 For "Where is my order?", add the **Order status** rule in Emporiqa (**Settings > Rules**, or **Open in Emporiqa** under **Ready-made rules** on the configuration page). If Emporiqa asks for the address, copy the **Order status address** shown under **Ready-made rules** into the rule. A shopper signed in to your shop gives only the order number. The other ready-made rules in **Settings > Rules** pass returns, cancellations, order changes, quotes and invoice requests to your team by email.
 
@@ -89,7 +89,11 @@ All settings live at **Stores > Configuration > Emporiqa > Chat Assistant**. The
 
 The module is active whenever Store ID and Connection Secret are both set. There is no separate Enabled toggle. To pause it without uninstalling, clear the Store ID or run `bin/magento module:disable Emporiqa_ChatAssistant`. In-chat cart operations are always enabled. No configuration needed.
 
-For a staging Emporiqa environment, set `system/default/emporiqa/advanced/base_url` in `app/etc/env.php`. The admin-facing field was removed in v1.1.1; the env override is still honored.
+For a staging Emporiqa environment, set `system/default/emporiqa/advanced/base_url` in `app/etc/env.php`. The admin-facing field was removed in v1.1.1; the env override is still honored. **Webhook URL** accepts only `https://` addresses on emporiqa.com when it is changed in the admin; set any other host as `system/default/emporiqa/advanced/webhook_url` in `app/etc/env.php`. A value saved before 1.6.1 keeps working.
+
+**Who should have access.** The right **Emporiqa Chat Assistant** (System > User Roles, under Stores > Settings > Configuration) allows changing the Store ID and Connection Secret, and **One-Click Connect** allows connecting the shop to an Emporiqa account. Whoever has either can connect the shop to an account of their own and read customers' orders there, without the Sales right. Give them only to people you would let see orders.
+
+**`app:config:dump`** leaves the Connection Secret, Store ID and addresses out of `app/etc/config.php`, the file often kept in git, and writes them to `app/etc/env.php`. Magento then ignores what the admin saves for them, so **Connect** stops with a message until you remove `store_id` and `webhook_secret` under `emporiqa` > `general` from the file. Versions before 1.6.1 wrote them to `config.php`: remove them there too. A server that got them only from `config.php` then needs them in its own `env.php` or a new connection.
 
 ## AI disclosure
 
@@ -108,7 +112,7 @@ When **only** a product's stock quantity or in-stock status changes (admin inven
 }
 ```
 
-A bundle or grouped product has no stock of its own: its status is what the storefront shows (`available` when Magento can sell it, which depends on its children's stock and, for a bundle, its required options) and its quantity is `null`. When a child's stock changes, its bundle and grouped products are queued on `emporiqa.stock.sync` and re-sent once Magento has updated their stock status.
+Each channel gets the salable quantity of the stock its website sells from (Stores > Inventory > Stocks). A bundle or grouped product has no stock of its own: its status is what the storefront shows (`available` when Magento can sell it, which depends on its children's stock and, for a bundle, its required options) and its quantity is `null`. When a child's stock changes, its bundle and grouped products are queued on `emporiqa.stock.sync` and re-sent once Magento has updated their stock status. When a child is saved or imported, they are sent again in full after it, once for all children whose changes are waiting together, so their price follows too.
 
 It uses the same channel keys and status values as the full product event, so it overwrites exactly those fields and nothing else, skipping the cost of reformatting names, descriptions, prices, categories, and images on every stock tick. A full content edit still sends the complete `product.updated` event, and when a product is saved fully in the same request its redundant availability event is suppressed.
 
@@ -116,16 +120,18 @@ It uses the same channel keys and status values as the full product event, so it
 
 Product and page saves put the changed IDs on the `emporiqa.sync.live` queue; the queue consumer loads, formats and sends them, so a save or a bulk import is not slowed down by formatting. A live save sends the same products a full sync would: a product that is Not Visible Individually is not sent on its own (a configurable product's variations go out under their parent), so setting a product to Not Visible Individually removes it from Emporiqa and making it visible again sends it again. Creating a configurable product sends the parent with its variations once, not once more per new variation. Deletions, stock-only updates and order events go through `emporiqa.webhook.send`; a product deleted while a sync was sending it is deleted once more right after, so it does not come back. All of this needs Magento cron with `cron_consumers_runner` enabled (the default). If `cron_consumers_runner/consumers` in `app/etc/env.php` lists consumers explicitly (common on Adobe Commerce Cloud), add `emporiqa.sync.full.consumer`, `emporiqa.sync.live.consumer`, `emporiqa.webhook.consumer` and `emporiqa.stock.sync.consumer`. If the queues stop moving, the Sync Dashboard shows a yellow banner.
 
+A special price or a catalog price rule that starts or ends on a date needs no save: once a day, on each store view's own calendar day, the module queues the products whose special price or guest rule price changed since the day before. It sends them once more a few hours later, when Magento's nightly jobs have updated the price index that a configurable product's "from" price is read from.
+
 A consumer that dies while it processes a message (killed, out of memory, a deploy) leaves that message "in progress" in `queue_message_status`. Magento's own cleanup (`mysqlmq_clean_messages`, twice a day) retries such a message only after **Retry Messages In Progress After** (Stores > Configuration > Advanced > System > MySQL Message Queue Cleanup, 1440 minutes by default). For the `emporiqa.sync.live` and `emporiqa.stock.sync` queues, which hold IDs and send current data when processed, the module's 5-minute cron (`emporiqa_sync_watchdog`) queues a fresh copy after 30 minutes instead, once per stuck message; one that stops its consumer six times is given up and logged. Full-sync chunks are re-queued the same way by their finish message. `emporiqa.webhook.send` messages hold events built earlier, so they are left to Magento's retry: lower that setting if you want them sooner.
 
 Nothing is dropped when Emporiqa is briefly unavailable. When Emporiqa asks the store to slow down (HTTP 429, or 503 with `Retry-After`), the consumer waits as long as it is asked and then continues. Server and network errors are retried with growing back-off, up to 6 attempts. While a full sync's chunks are retried, the Sync Dashboard shows the error and that nothing is removed from Emporiqa until every chunk is delivered. Only permanent failures (bad credentials, an unknown store, an event Emporiqa rejects as invalid) are given up on. Those stay in `queue_message_status` as errors, the Sync Dashboard counts them, and the reason is logged in `var/log/system.log`.
 
-**Turn on Catch Changes from Imports** (Stores > Configuration > Emporiqa > Chat Assistant > Advanced) if products change through native import, ERP or PIM connectors, or anything else that writes to the database directly.
+**Turn on Catch Changes from Imports** (Stores > Configuration > Emporiqa > Chat Assistant > Advanced) if products change through native import, ERP or PIM connectors, or anything else that writes to the database directly. Turn it on too if you use catalog price rules: Magento works out the new rule price only after a product is saved, and the second sending brings it to the chat.
 
 **Re-run a full sync when:**
 
 - You **add a store view** in a new language or currency. Existing products will not carry the new translations or price entries until they are re-sent
-- You **rename, move, or delete a category**. Category paths ride along in every assigned product's payload, and category-level events do not re-emit the affected products
+- You **rename, move, delete, or switch a category on or off**. Category paths ride along in every assigned product's payload, and category-level events do not re-emit the affected products
 - You **change tax rates or tax rules** that affect displayed prices. The `price_incl_tax` and `price_excl_tax` fields need refreshing on existing products
 - You **add or modify catalog price rules** that change `current_price` across a range of products
 - You **change the brand attribute mapping** under Stores > Configuration > Emporiqa > Chat Assistant
@@ -196,7 +202,7 @@ Not sent as specs:
 
 - An attribute that is not visible on the storefront, or has no value for the product
 - Price and image attributes. A price attribute would show a price in a store that hides prices from guests (see below)
-- The short description, the weight and the brand attribute (the brand has its own field)
+- The short description (it is sent in front of the description), the weight and the brand attribute (the brand has its own field)
 
 If two attributes have the same label, one of them is sent, an attribute with options before a text one. Give them different labels to send both.
 
@@ -206,6 +212,8 @@ The chat assistant talks to public shoppers (the guest customer group), so sync 
 
 - **Base prices** (`current_price`, `regular_price`) are what a guest sees on the product page of the emulated store view: the NOT LOGGED IN group's group price and catalog price rules, a special price on its dates, and the store view's tax display. Prices of other customer groups and Adobe Commerce B2B customer-specific pricing stay behind login (Emporiqa can ask for a signed-in shopper's own prices, see [Customer prices action](#customer-prices-action)).
 - **Tier prices** are filtered on two dimensions before they leave Magento. First, **customer group**: only tiers for all customer groups (Magento's `CUST_GROUP_ALL = 32000`) and for NOT LOGGED IN (what a guest pays) are included, so wholesale, VIP, and any other group-bound tier is dropped. Second, **website scope**: only tiers scoped to the emulated store's website (or marked "All Websites", `website_id = 0`) are included, so tiers belonging to another website in a multi-website install are dropped.
+- **Fixed product taxes** (Magento's FPT, such as an eco fee) are not part of the synced prices or of the Customer prices action, so for such a product the chat names the price without the fee. The chat's cart includes it, as your cart page does.
+- **Bundles** are sent with the lowest price a shopper can pay for all required options. When the cheapest product of a required option is sold out and the bundle can still be bought with another one, the sync still counts the cheapest, so the chat can name a lower price than the product page until that product is back in stock.
 
 **Prices shown only after login.** If the store hides prices from guests (a "hide price" or "call for price" extension, Adobe Commerce category permissions, or prices that only exist in an ERP), Magento still has a guest price for most of those products, and the sync sends it. Remove it with a plugin on `ProductFormatter::format()` in your own module (declared in the global `etc/di.xml`, because the sync runs from cron and the CLI). `format()` returns a list of events that includes a configurable product's `variation-{id}` events:
 
@@ -240,7 +248,7 @@ The chat widget's `EmporiqaCartHandler` calls these REST endpoints automatically
 | `/rest/V1/emporiqa/cart/clear` | POST | Clear cart |
 | `/rest/V1/emporiqa/cart/checkout-url` | GET | Get checkout URL |
 
-All endpoints use same-origin session cookies for identity. No API tokens needed.
+All endpoints use same-origin session cookies for identity. No API tokens needed. One request can add at most 50 items; send more in several requests.
 
 The POST (mutation) endpoints are CSRF-protected with a double-submit token: send `Content-Type: application/json` and an `X-Emporiqa-Form-Key` header whose value matches the request's `form_key` cookie. The widget's cart handler does this for you, and because only same-origin code can read the cookie, cross-origin pages cannot forge cart mutations.
 
@@ -252,7 +260,7 @@ X-Emporiqa-Form-Key: <value of the form_key cookie>
 {"items": [{"variation_id": "42", "quantity": 2}]}
 ```
 
-`update` takes `{"product_id": "40", "variation_id": "42", "quantity": 3}` and `remove` takes `{"product_id": "40", "variation_id": "42"}`: send both IDs as the cart's item gives them. `variation_id` finds the line; `product_id` only decides when several lines fit, such as a variation chosen on its configurable product and the same variation added on its own. When no line fits, or more than one is left (the same product twice with different options), nothing changes and the answer is `Item not found in cart`. Every endpoint answers with `success`, a `cart` object holding `items`, `item_count`, `total` and `currency`, and a `checkoutUrl`. Each item carries `product_id`, `variation_id`, `name`, `quantity`, `unit_price`, `image_url`, and `product_url`. `unit_price` is the price the cart page shows, in the cart's currency: with tax when the store view shows cart prices including tax, or both prices (Stores > Configuration > Sales > Tax > Shopping Cart Display Settings). A fixed product tax is not in `unit_price`, only in `total`.
+`update` takes `{"product_id": "40", "variation_id": "42", "quantity": 3}` and `remove` takes `{"product_id": "40", "variation_id": "42"}`: send both IDs as the cart's item gives them. `variation_id` finds the line; `product_id` only decides when several lines fit, such as a variation chosen on its configurable product and the same variation added on its own. When no line fits, or more than one is left (the same product twice with different options), nothing changes and the answer is `Item not found in cart`. Every endpoint answers with `success`, a `cart` object holding `items`, `item_count`, `total` and `currency`, and a `checkoutUrl`. Each item carries `product_id`, `variation_id`, `name` (with the chosen options, such as "Jacket - Blue / XL"), `quantity`, `unit_price`, `image_url`, and `product_url`. `unit_price` is the price the cart page shows, in the cart's currency: with tax when the store view shows cart prices including tax, or both prices (Stores > Configuration > Sales > Tax > Shopping Cart Display Settings). A fixed product tax (FPT) is included as on the cart page, so not when the store shows cart prices without it.
 
 **Products that need a choice** (a bundle, or a product with required custom options) can't be added from the chat: the shopper picks the options on the product page. Once in the cart, they can be changed and removed from the chat.
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Emporiqa\ChatAssistant\Controller\Adminhtml\Welcome;
 
+use Emporiqa\ChatAssistant\Model\Source\ProductAttributes;
 use Magento\Backend\App\Action;
 use Magento\Backend\App\Action\Context;
 use Magento\Framework\App\Action\HttpPostActionInterface;
@@ -23,7 +24,7 @@ use Magento\Framework\Controller\ResultInterface;
  */
 class Save extends Action implements HttpPostActionInterface
 {
-    public const ADMIN_RESOURCE = 'Emporiqa_ChatAssistant::sync';
+    public const ADMIN_RESOURCE = 'Emporiqa_ChatAssistant::connect';
 
     private const XML_PATH_ENABLED_STORE_VIEWS = 'emporiqa/general/enabled_store_views';
     private const XML_PATH_BRAND_ATTRIBUTE = 'emporiqa/sync/brand_attribute';
@@ -61,7 +62,11 @@ class Save extends Action implements HttpPostActionInterface
         }
 
         // Brand attribute IS allowed to be empty (some catalogs have no brand).
-        $this->configWriter->save(self::XML_PATH_BRAND_ATTRIBUTE, $brandAttribute);
+        // A code the form does not offer (such as cost) would reach the chat.
+        $offered = $this->_objectManager->get(ProductAttributes::class)->toOptionArray();
+        if (in_array($brandAttribute, array_column($offered, 'value'), true)) {
+            $this->configWriter->save(self::XML_PATH_BRAND_ATTRIBUTE, $brandAttribute);
+        }
 
         // Make sure the next request (the Initiate redirect target, which then
         // hands off to emporiqa.com) sees the fresh values — without this the

@@ -11,6 +11,7 @@ use Magento\ConfigurableProduct\Model\Product\Type\Configurable;
 use Magento\ConfigurableProduct\Model\ResourceModel\Product\Type\Configurable as ConfigurableTypeResource;
 use Magento\Framework\App\RequestInterface;
 use Magento\Framework\UrlInterface;
+use Magento\Framework\Webapi\Rest\Response;
 use Magento\Quote\Api\CartRepositoryInterface;
 use Magento\Quote\Model\Quote;
 use Magento\Quote\Model\Quote\Item as QuoteItem;
@@ -20,6 +21,8 @@ use Psr\Log\LoggerInterface;
 
 class CartManagement implements CartManagementInterface
 {
+    private const MAX_ITEMS_PER_REQUEST = 50;
+
     public function __construct(
         private CheckoutSession $checkoutSession,
         private CartRepositoryInterface $cartRepository,
@@ -31,10 +34,16 @@ class CartManagement implements CartManagementInterface
         private StorefrontProducts $storefrontProducts,
         private StorefrontUrl $storefrontUrl,
         private TaxConfig $taxConfig,
+        // Wired in di.xml; without it a fixed product tax is left out of the price per piece.
+        private ?FixedProductTax $fixedProductTax = null,
+        // Wired in di.xml; without it the cart answers carry no Cache-Control of their own.
+        private ?Response $response = null,
     ) {}
 
     public function getCart(): array
     {
+        $this->forbidCaching();
+
         try {
             $quote = $this->checkoutSession->getQuote();
         } catch (\Exception $e) {
@@ -61,8 +70,11 @@ class CartManagement implements CartManagementInterface
         $body = $this->getJsonBody();
         $items = $body['items'] ?? [];
 
-        if (empty($items)) {
+        if (empty($items) || !is_array($items)) {
             return ['success' => false, 'error' => 'No items provided'];
+        }
+        if (count($items) > self::MAX_ITEMS_PER_REQUEST) {
+            return ['success' => false, 'error' => 'Too many items in one request'];
         }
 
         try {
@@ -92,9 +104,8 @@ class CartManagement implements CartManagementInterface
                 'cart' => $this->formatCart($quote),
             ];
         } catch (\Magento\Framework\Exception\LocalizedException $e) {
-            $this->logger->error('Emporiqa cart add failed: ' . $e->getMessage(), [
-                'exception' => $e,
-            ]);
+            // Magento's answer to the shopper ("not enough in stock"), not a fault.
+            $this->logger->info('Emporiqa cart add refused: ' . $e->getMessage());
             return ['success' => false, 'error' => $e->getMessage()];
         } catch (\Exception $e) {
             $this->logger->error('Emporiqa cart add failed: ' . $e->getMessage(), [
@@ -135,7 +146,13 @@ class CartManagement implements CartManagementInterface
             if ($newQty <= 0) {
                 $newQty = 1.0;
             }
-            $quoteItem->setQty($newQty);
+            $oldQty = (float) $quoteItem->getQty();
+            $this->setLineQty($quoteItem, $newQty);
+            if ($quoteItem->getHasError()) {
+                $error = (string) $quoteItem->getMessage();
+                $this->setLineQty($quoteItem, $oldQty);
+                return ['success' => false, 'error' => $error];
+            }
             $this->saveQuote($quote);
 
             return [
@@ -144,9 +161,7 @@ class CartManagement implements CartManagementInterface
                 'cart' => $this->formatCart($quote),
             ];
         } catch (\Magento\Framework\Exception\LocalizedException $e) {
-            $this->logger->error('Emporiqa cart update failed: ' . $e->getMessage(), [
-                'exception' => $e,
-            ]);
+            $this->logger->info('Emporiqa cart update refused: ' . $e->getMessage());
             return ['success' => false, 'error' => $e->getMessage()];
         } catch (\Exception $e) {
             $this->logger->error('Emporiqa cart update failed: ' . $e->getMessage(), [
@@ -190,9 +205,7 @@ class CartManagement implements CartManagementInterface
                 'cart' => $this->formatCart($quote),
             ];
         } catch (\Magento\Framework\Exception\LocalizedException $e) {
-            $this->logger->error('Emporiqa cart remove failed: ' . $e->getMessage(), [
-                'exception' => $e,
-            ]);
+            $this->logger->info('Emporiqa cart remove refused: ' . $e->getMessage());
             return ['success' => false, 'error' => $e->getMessage()];
         } catch (\Exception $e) {
             $this->logger->error('Emporiqa cart remove failed: ' . $e->getMessage(), [
@@ -232,6 +245,8 @@ class CartManagement implements CartManagementInterface
 
     public function getCheckoutUrl(): array
     {
+        $this->forbidCaching();
+
         try {
             $quote = $this->checkoutSession->getQuote();
 
@@ -301,6 +316,17 @@ class CartManagement implements CartManagementInterface
     }
 
     /**
+     * Magento marks a line whose amount it refuses instead of throwing. As on
+     * the cart page, a mark from loading the cart is cleared first.
+     */
+    private function setLineQty(QuoteItem $item, float $qty): void
+    {
+        $item->clearMessage();
+        $item->setHasError(false);
+        $item->setQty($qty);
+    }
+
+    /**
      * Totals are collected per quote address, so a new guest quote without
      * addresses has a grand total of 0. Same steps as Magento's Cart::save().
      */
@@ -355,11 +381,35 @@ class CartManagement implements CartManagementInterface
      */
     private function unitPrice(QuoteItem $item, Quote $quote): float
     {
-        $storeId = $quote->getStoreId();
+        $storeId = (int) $quote->getStoreId();
         $withTax = $this->taxConfig->displayCartPricesInclTax($storeId)
             || $this->taxConfig->displayCartPricesBoth($storeId);
 
-        return round((float) ($withTax ? $item->getPriceInclTax() : $item->getCalculationPrice()), 2);
+        $price = (float) ($withTax ? $item->getPriceInclTax() : $item->getCalculationPrice());
+
+        return round($price + ($this->fixedProductTax?->perPiece($item, $storeId, $withTax) ?? 0.0), 2);
+    }
+
+    /**
+     * The line's name with the options the shopper chose, as the cart page
+     * lists them and as the variation is named in the sync: "Jacket - Red / M".
+     */
+    private function lineName(QuoteItem $item): string
+    {
+        $name = (string) $item->getName();
+        $product = $item->getProduct();
+        if (!$product || $item->getProductType() !== Configurable::TYPE_CODE) {
+            return $name;
+        }
+
+        /** @var Configurable $type */
+        $type = $product->getTypeInstance();
+        $options = array_filter(
+            array_map('strval', array_column($type->getSelectedAttributesInfo($product), 'value')),
+            static fn (string $option): bool => $option !== ''
+        );
+
+        return $options ? $name . ' - ' . implode(' / ', $options) : $name;
     }
 
     private function formatCart(Quote $quote): array
@@ -382,7 +432,7 @@ class CartManagement implements CartManagementInterface
             $items[] = [
                 'product_id' => 'product-' . $quoteItem->getProductId(),
                 'variation_id' => 'variation-' . $this->variationId($quoteItem),
-                'name' => $quoteItem->getName(),
+                'name' => $this->lineName($quoteItem),
                 'quantity' => $qty,
                 'unit_price' => $this->unitPrice($quoteItem, $quote),
                 'image_url' => $imageUrl,
@@ -506,6 +556,11 @@ class CartManagement implements CartManagementInterface
         }
 
         return null;
+    }
+
+    private function forbidCaching(): void
+    {
+        $this->response?->setHeader('Cache-Control', 'no-store, private', true);
     }
 
     private function emptyCart(): array

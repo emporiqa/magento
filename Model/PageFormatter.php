@@ -177,7 +177,14 @@ class PageFormatter
             return '';
         }
 
-        $render = fn (): string => (string) $this->filterProvider->getPageFilter()->filter($content);
+        $render = function () use ($content): string {
+            try {
+                return (string) $this->filterProvider->getPageFilter()->filter($content);
+            } catch (\Throwable $e) {
+                // Up to Magento 2.4.6 the emulated area below stays set after an \Error.
+                throw new \RuntimeException('Rendering the page content failed: ' . $e->getMessage(), 0, $e);
+            }
+        };
         try {
             $area = $this->appState->getAreaCode();
         } catch (LocalizedException $e) {

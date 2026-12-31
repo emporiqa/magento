@@ -27,22 +27,23 @@
         once at order placement — the right semantics for chat-to-purchase
         attribution.
 
-        For standard frontend checkout, `CheckoutSessionObserver`
-        (subscribed to `checkout_submit_all_after`) runs FIRST: it reads
-        the `emporiqa_sid` cookie, persists `emporiqa_session_id` to the
-        order, sends the webhook, and sets `emporiqa_order_tracked=1`.
-        `OrderCompleteObserver` then runs on `sales_order_place_after`,
-        sees the tracked flag, and short-circuits.
+        Every order made from a cart (checkout, REST, GraphQL, admin) fires
+        `sales_model_service_quote_submit_success`. `CheckoutSessionObserver`
+        reads the `emporiqa_sid` cookie there, persists `emporiqa_session_id`
+        to the order, sends the webhook, and sets `emporiqa_order_tracked=1`,
+        so the later `checkout_submit_all_after` sends nothing again. That
+        second event is needed for multishipping, which skips the first; the
+        PayPal buttons of Adobe Payment Services skip the second.
 
-        For REST `/V1/orders`, GraphQL `placeOrder`, admin "Create
-        Order", and multishipping flows, `CheckoutSessionObserver` does
-        NOT run (no `checkout_submit_all_after`). `OrderCompleteObserver`
-        is the only emitter for those paths — and it now also attempts
-        a cookie read as a fallback, in case the order WAS placed from
-        a frontend context (e.g. AJAX REST call from the storefront).
+        `OrderCompleteObserver` covers an order that is placed again and has
+        its ID already: a new order has none yet when this event fires.
     -->
     <event name="sales_order_place_after">
         <observer name="emporiqa_order_complete" instance="Emporiqa\ChatAssistant\Observer\OrderCompleteObserver"/>
+    </event>
+    <event name="sales_model_service_quote_submit_success">
+        <observer name="emporiqa_checkout_session" instance="Emporiqa\ChatAssistant\Observer\CheckoutSessionObserver"/>
+        <observer name="emporiqa_order_stock_sync" instance="Emporiqa\ChatAssistant\Observer\OrderStockSyncObserver"/>
     </event>
     <event name="checkout_submit_all_after">
         <observer name="emporiqa_checkout_session" instance="Emporiqa\ChatAssistant\Observer\CheckoutSessionObserver"/>

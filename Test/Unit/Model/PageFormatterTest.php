@@ -346,6 +346,44 @@ class PageFormatterTest extends TestCase
         );
     }
 
+    /** A page is its text: one that breaks is not sent, and Emporiqa keeps the last good one. */
+    public function testAPageThatBreaksIsNotSentAndLeavesNoAreaBehind(): void
+    {
+        $filter = $this->createMock(Filter::class);
+        $filter->method('filter')->willThrowException(new \Error('Call to a member function getId() on null'));
+        $filterProvider = $this->createMock(FilterProvider::class);
+        $filterProvider->method('getPageFilter')->willReturn($filter);
+        $appState = $this->createMock(\Magento\Framework\App\State::class);
+        $appState->method('getAreaCode')->willReturn('crontab');
+        $thrown = null;
+        $appState->method('emulateAreaCode')->willReturnCallback(
+            function (string $area, callable $callback) use (&$thrown): string {
+                try {
+                    return $callback();
+                } catch (\Throwable $e) {
+                    $thrown = $e;
+                    throw $e;
+                }
+            }
+        );
+        $page = $this->createPageMock(15, 'About Us', 'about-us', '{{block}}');
+        $this->pageRepository->method('getById')->willReturn($page);
+        $formatter = new PageFormatter(
+            $this->config,
+            $this->pageRepository,
+            $this->createMock(Emulation::class),
+            $filterProvider,
+            $this->createMock(LoggerInterface::class),
+            $appState,
+            $this->storefrontUrl($this->createMock(StoreManagerInterface::class)),
+        );
+
+        $this->assertSame([], $formatter->format($page));
+        $this->assertSame(1, $formatter->getFormatErrorCount());
+        // Up to Magento 2.4.6 emulateAreaCode() restores its area after an \Exception only.
+        $this->assertInstanceOf(\RuntimeException::class, $thrown);
+    }
+
     private function createPageMock(
         int $id,
         string $title = '',

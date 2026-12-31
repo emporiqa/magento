@@ -86,10 +86,14 @@ class SyncPublisher
      *
      * @param int[] $ids
      */
-    public function publishLive(string $entity, array $ids, bool $created = false): void
-    {
+    public function publishLive(
+        string $entity,
+        array $ids,
+        bool $created = false,
+        bool $movedVariations = false
+    ): void {
         try {
-            $this->publishLiveOrFail($entity, $ids, $created);
+            $this->publishLiveOrFail($entity, $ids, $created, $movedVariations);
         } catch (\Throwable $e) {
             $this->logger->error('Emporiqa: failed to queue live sync', [
                 'entity' => $entity,
@@ -103,12 +107,16 @@ class SyncPublisher
      * @param int[] $ids
      * @throws \Throwable When the IDs can't be queued
      */
-    public function publishLiveOrFail(string $entity, array $ids, bool $created = false): void
-    {
+    public function publishLiveOrFail(
+        string $entity,
+        array $ids,
+        bool $created = false,
+        bool $movedVariations = false
+    ): void {
         $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
 
         foreach (array_chunk($ids, self::LIVE_IDS_PER_MESSAGE) as $chunk) {
-            $this->publish(SyncMessage::live($entity, $chunk, $created));
+            $this->publish(SyncMessage::live($entity, $chunk, $created, $movedVariations));
         }
     }
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Emporiqa\ChatAssistant\Test\Unit\Model;
 
 use Emporiqa\ChatAssistant\Model\ConnectService;
+use Magento\Config\Model\Config\Reader\Source\Deployed\SettingChecker;
 use Magento\Framework\App\Cache\TypeListInterface;
 use Magento\Framework\App\Config\ReinitableConfigInterface;
 use Magento\Framework\App\Config\ScopeConfigInterface;
@@ -37,6 +38,8 @@ class ConnectServiceTest extends TestCase
     private string $baseUrl = 'https://shop.example/';
     /** @var string[] */
     private array $deleted = [];
+    /** @var string[] Config paths fixed in a file */
+    private array $locked = [];
 
     private function service(int $claimed = 1): ConnectService
     {
@@ -75,6 +78,8 @@ class ConnectServiceTest extends TestCase
 
         $encryptor = $this->createMock(EncryptorInterface::class);
         $encryptor->method('encrypt')->willReturnArgument(0);
+        $settingChecker = $this->createMock(SettingChecker::class);
+        $settingChecker->method('isReadOnly')->willReturnCallback(fn ($path) => in_array($path, $this->locked, true));
 
         return new ConnectService(
             $resource,
@@ -88,6 +93,41 @@ class ConnectServiceTest extends TestCase
             $this->createMock(ReinitableConfigInterface::class),
             $encryptor,
             $this->flags,
+            $settingChecker,
+        );
+    }
+
+    /**
+     * After `app:config:dump` Magento reads them from the file: a new
+     * connection would be ignored while Emporiqa already has a new secret.
+     */
+    public function testALockedStoreIdOrSecretIsNoticed(): void
+    {
+        $this->assertFalse($this->service()->areCredentialsLocked());
+
+        foreach (['emporiqa/general/store_id', 'emporiqa/general/webhook_secret'] as $path) {
+            $this->locked = [$path];
+            $this->assertTrue($this->service()->areCredentialsLocked(), $path);
+        }
+
+        $this->locked = ['emporiqa/advanced/webhook_url'];
+        $this->assertFalse($this->service()->areCredentialsLocked(), 'a developer locks this one on purpose');
+    }
+
+    /**
+     * config.php is often kept in git, and what it holds overrides the admin's settings.
+     */
+    public function testTheCredentialsStayOutOfTheSharedConfigFile(): void
+    {
+        $di = simplexml_load_file(__DIR__ . '/../../../etc/di.xml');
+        $names = static fn (string $kind): array => array_map('strval', $di->xpath(
+            "type[@name='Magento\\Config\\Model\\Config\\TypePool']/arguments/argument[@name='{$kind}']/item[.='1']/@name"
+        ));
+
+        $this->assertSame(['emporiqa/general/webhook_secret'], $names('sensitive'));
+        $this->assertSame(
+            ['emporiqa/general/store_id', 'emporiqa/advanced/webhook_url', 'emporiqa/advanced/base_url'],
+            $names('environment')
         );
     }
 

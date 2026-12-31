@@ -10,7 +10,7 @@ use Magento\Framework\Event\Observer;
 use Magento\Framework\Event\ObserverInterface;
 
 /**
- * Observes cataloginventory_stock_item_save_after to emit a lightweight
+ * Observes cataloginventory_stock_item_save_after to queue a lightweight
  * `product.availability` event when legacy stock data (qty, in-stock status)
  * changes outside of a normal product save — e.g. direct API call, admin
  * inventory grid, CSV import, or credit-memo "return to stock".
@@ -41,12 +41,15 @@ class StockChangeObserver implements ObserverInterface
         // Only sync when stock-relevant fields actually changed.
         // This avoids a redundant sync when the stock item is re-saved as
         // part of a product save that ProductSaveObserver already handles.
-        if (!$stockItem->dataHasChangedFor('qty')
+        // Magento's stock API saves an item without its original data. Compared
+        // with nothing, an amount of 0 would count as unchanged.
+        if ($stockItem->getOrigData('qty') !== null
+            && !$stockItem->dataHasChangedFor('qty')
             && !$stockItem->dataHasChangedFor('is_in_stock')
         ) {
             return;
         }
 
-        $this->stockSyncService->syncAvailabilityByProductIds([(int) $stockItem->getProductId()]);
+        $this->stockSyncService->deferSyncAfterStockSave((int) $stockItem->getProductId());
     }
 }

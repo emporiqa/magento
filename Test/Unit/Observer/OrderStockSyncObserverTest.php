@@ -61,6 +61,51 @@ class OrderStockSyncObserverTest extends TestCase
         $this->observer->execute($this->createOrderObserver([5, 10]));
     }
 
+    /**
+     * A placed order fires both events with the same order object; the buttons
+     * of Adobe Payment Services fire only the first, multishipping only the second.
+     */
+    public function testAPlacedOrderIsQueuedOnceAndMultishippingInFull(): void
+    {
+        $this->config->method('isEnabled')->willReturn(true);
+        $this->config->method('isSyncProductsEnabled')->willReturn(true);
+        $queued = [];
+        $this->stockSyncService->method('deferSyncByProductIds')->willReturnCallback(
+            function (array $ids) use (&$queued): void {
+                $queued[] = $ids;
+            }
+        );
+        $fire = function (string $name, array $data): void {
+            $event = new Event($data);
+            $this->observer->execute(new Observer(['event' => $event->setName($name)]));
+        };
+
+        $order = $this->placedOrder(5);
+        $fire('sales_model_service_quote_submit_success', ['order' => $order]);
+        $fire('checkout_submit_all_after', ['order' => $order]);
+        $this->assertSame([[5]], $queued);
+
+        $fire('order_cancel_after', ['order' => $order]);
+        $this->assertSame([[5], [5]], $queued);
+
+        $fire('checkout_submit_all_after', ['orders' => [$this->placedOrder(7), $this->placedOrder(8)]]);
+        $this->assertSame([[5], [5], [7, 8]], $queued);
+    }
+
+    private function placedOrder(int $productId): Order
+    {
+        $item = $this->createMock(Order\Item::class);
+        $item->method('getProductId')->willReturn($productId);
+        $item->method('getChildrenItems')->willReturn([]);
+        $order = $this->getMockBuilder(Order::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['getAllVisibleItems'])
+            ->getMock();
+        $order->method('getAllVisibleItems')->willReturn([$item]);
+
+        return $order;
+    }
+
     public function testSyncsProductsFromCreditMemo(): void
     {
         $this->config->method('isEnabled')->willReturn(true);

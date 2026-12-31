@@ -61,6 +61,32 @@ class SalableQtyProxyTest extends TestCase
         $this->assertEquals(3, $msiService->callCount);
     }
 
+    public function testAWebsitesStockIsLookedUpOnceAndNoneIsNull(): void
+    {
+        $resolver = new class {
+            public int $calls = 0;
+            public function execute(string $type, string $code): object
+            {
+                $this->calls++;
+                if ($type !== 'website' || $code !== 'eu') {
+                    throw new \RuntimeException('No linked stock found');
+                }
+                return new class {
+                    public function getStockId(): string
+                    {
+                        return '2';
+                    }
+                };
+            }
+        };
+        $this->objectManager->method('get')->willReturn($resolver);
+        $proxy = new SalableQtyProxy($this->objectManager);
+
+        $this->assertSame([2, 2], [$proxy->getWebsiteStockId('eu'), $proxy->getWebsiteStockId('eu')]);
+        $this->assertSame([null, null], [$proxy->getWebsiteStockId('base'), $proxy->getWebsiteStockId('base')]);
+        $this->assertSame(2, $resolver->calls);
+    }
+
     public function testGracefullyHandlesExceptionFromMsiService(): void
     {
         $msiService = new class {

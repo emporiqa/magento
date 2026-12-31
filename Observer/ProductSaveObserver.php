@@ -48,7 +48,11 @@ class ProductSaveObserver implements ObserverInterface
             // redundant product.availability event. The full event built by
             // the consumer already carries current availability + stock.
             $this->markFullySynced($product);
+            $product->getResource()->addCommitCallback(fn () => $this->syncRegistry->clearFullySynced());
 
+            // Before the product itself: while that still waits, their message
+            // doesn't send the whole family once more.
+            $this->queueMovedVariations($product);
             $this->syncPublisher->publishLive(
                 SyncMessage::ENTITY_PRODUCTS,
                 [(int) $product->getId()],
@@ -60,6 +64,30 @@ class ProductSaveObserver implements ObserverInterface
                 'error' => $e->getMessage(),
             ]);
         }
+    }
+
+    /**
+     * Queue the variations this save took off a configurable product or added
+     * to it. Magento changes only the link, it neither saves nor deletes them.
+     *
+     * @param Product $product
+     * @return void
+     */
+    private function queueMovedVariations(Product $product): void
+    {
+        if ($product->getTypeId() !== Configurable::TYPE_CODE) {
+            return;
+        }
+
+        $id = (int) $product->getId();
+        $before = $this->syncRegistry->takeChildIdsBeforeSave($id);
+        $after = $product->getTypeInstance()->getChildrenIds($id)[0] ?? [];
+        $this->syncPublisher->publishLive(
+            SyncMessage::ENTITY_PRODUCTS,
+            [...array_diff($before, $after), ...array_diff($after, $before)],
+            false,
+            true
+        );
     }
 
     /**

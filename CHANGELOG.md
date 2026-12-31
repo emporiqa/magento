@@ -2,6 +2,10 @@
 
 All notable changes to the Emporiqa Magento 2 module will be documented in this file.
 
+## [1.6.1] - 2026-12-31
+
+The chat now follows mass actions in the product grid, sizes added to or taken off a configurable product or a website, stock set through Magento's API, stock and a new configurable product's price that Magento's scheduled indexes work out after a save, options named "0", catalog price rules that start or end on a date, price changes of the parts of a bundle or grouped product, and a second price change under a catalog price rule on the same day. It knows the short description, each website's own stock, only the store's active categories, a configurable product's price with its tax where catalog prices include it, and a fixed-price bundle's price with its required options, and its cart names the chosen size or colour, includes fixed product taxes, and keeps the old amount when a shopper asks for more than the shop allows. Orders placed with the PayPal buttons of Adobe Payment Services count too, the admin accepts only emporiqa.com as Webhook URL, and `app:config:dump` leaves the Connection Secret out of `config.php`. Run a full product sync after the update so the short descriptions reach the chat.
+
 ## [1.6.0] - 2026-12-30
 
 ### Added

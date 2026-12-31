@@ -48,11 +48,8 @@ class OrderCompleteObserver implements ObserverInterface
             return;
         }
 
-        // Duplicate prevention. `CheckoutSessionObserver` already fired
-        // on `checkout_submit_all_after` for standard frontend orders
-        // and set this flag. We see it ONLY on the rarer paths:
-        // REST `/V1/orders`, GraphQL `placeOrder`, admin "Create Order",
-        // and multishipping — where the cookie was never captured.
+        // Duplicate prevention: `CheckoutSessionObserver` sets this flag when
+        // it sends an order (see etc/events.xml).
         if ($order->getData('emporiqa_order_tracked')) {
             return;
         }

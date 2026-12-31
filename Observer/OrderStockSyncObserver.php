@@ -16,7 +16,8 @@ use Magento\Sales\Model\Order;
  * or MSI SourceItemsSave.
  *
  * Covers:
- * - checkout_submit_all_after  → stock decremented (legacy SQL / MSI reservation)
+ * - sales_model_service_quote_submit_success → stock decremented (legacy SQL / MSI reservation)
+ * - checkout_submit_all_after  → the same for the orders of multishipping
  * - order_cancel_after         → stock returned
  * - sales_order_creditmemo_save_after → refund stock return (MSI reservation)
  * - sales_order_shipment_save_after   → MSI source deduction
@@ -27,6 +28,8 @@ use Magento\Sales\Model\Order;
  */
 class OrderStockSyncObserver implements ObserverInterface
 {
+    private const QUEUED = 'emporiqa_stock_queued';
+
     public function __construct(
         private Config $config,
         private StockSyncService $stockSyncService,
@@ -54,10 +57,21 @@ class OrderStockSyncObserver implements ObserverInterface
     {
         $event = $observer->getEvent();
 
-        // checkout_submit_all_after / order_cancel_after
-        $order = $event->getData('order');
-        if ($order instanceof Order) {
-            return $this->getProductIdsFromOrder($order);
+        // An order placed, one of several placed together, or one cancelled
+        $ids = [];
+        foreach ($event->getData('orders') ?: [$event->getData('order')] as $order) {
+            if (!$order instanceof Order) {
+                continue;
+            }
+            // Most orders come here twice when they are placed, on both events.
+            if ($event->getName() === 'checkout_submit_all_after' && $order->getData(self::QUEUED)) {
+                continue;
+            }
+            $order->setData(self::QUEUED, true);
+            array_push($ids, ...$this->getProductIdsFromOrder($order));
+        }
+        if (!empty($ids)) {
+            return $ids;
         }
 
         // sales_order_creditmemo_save_after

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Emporiqa\ChatAssistant\Model;
 
+use Magento\Bundle\Model\Product\Price as BundlePrice;
 use Magento\Catalog\Api\ProductRepositoryInterface;
 use Magento\Catalog\Helper\Data as TaxHelper;
 use Magento\Catalog\Helper\Output as OutputHelper;
@@ -14,12 +15,14 @@ use Magento\Catalog\Model\ResourceModel\Category\CollectionFactory as CategoryCo
 use Magento\CatalogInventory\Api\StockRegistryInterface;
 use Magento\Catalog\Model\Product\Type\AbstractType;
 use Magento\ConfigurableProduct\Model\Product\Type\Configurable;
+use Magento\ConfigurableProduct\Pricing\Price\LowestPriceOptionsProviderInterface;
 use Emporiqa\ChatAssistant\Model\Inventory\SalableQtyProxy;
 use Magento\Customer\Model\Group as CustomerGroup;
 use Magento\Framework\App\Area;
 use Magento\Framework\App\ObjectManager;
 use Magento\Framework\App\State;
 use Magento\Framework\Exception\LocalizedException;
+use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Store\Model\App\Emulation;
 use Magento\Store\Model\StoreManagerInterface;
 use Psr\Log\LoggerInterface;
@@ -53,6 +56,9 @@ class ProductFormatter
      * size, so documents pasted into text areas could keep it from being indexed.
      */
     private const MAX_SPEC_LENGTH = 2000;
+
+    /** What an attribute without a chosen option returns. An option can be named "0". */
+    private const NO_VALUE = [null, false, '', []];
 
     private ?object $salableQtyService = null;
 
@@ -89,6 +95,7 @@ class ProductFormatter
         private ?OutputHelper $outputHelper = null,
         private ?State $appState = null,
         private ?StorefrontUrl $storefrontUrl = null,
+        private ?LowestPriceOptionsProviderInterface $lowestPriceOptions = null,
     ) {
         $this->salableQtyService = $salableQty;
     }
@@ -158,7 +165,7 @@ class ProductFormatter
      * standalone product-{id} event — the variation belongs under its parent
      * as variation-{id}. Returns null when the product is not a configurable
      * child (the caller should format it normally), or an array (possibly
-     * empty, e.g. every parent is disabled) when it is.
+     * empty, e.g. every parent is disabled) when it is: see getParentIds().
      *
      * format() on a configurable parent takes the formatConfigurable() branch,
      * so there is no recursion back into this method.
@@ -172,24 +179,17 @@ class ProductFormatter
             return null;
         }
 
-        $parentIds = $this->configurableType->getParentIdsByChild($childId);
+        $parentIds = $this->getParentIds($product);
         if (empty($parentIds)) {
             return null;
         }
 
         $events = [];
-        $seen = [];
         foreach ($parentIds as $parentId) {
-            $parentId = (int) $parentId;
-            if ($parentId <= 0 || isset($seen[$parentId])) {
-                continue;
-            }
-            $seen[$parentId] = true;
             try {
                 /** @var Product $parent */
                 $parent = $this->productRepository->getById($parentId);
-                if ($parent->getTypeId() === Configurable::TYPE_CODE
-                    && (int) $parent->getStatus() === Status::STATUS_ENABLED) {
+                if ($parent->getTypeId() === Configurable::TYPE_CODE) {
                     array_push($events, ...$this->format($parent, false));
                 }
             } catch (\Throwable $e) {
@@ -202,6 +202,38 @@ class ProductFormatter
         }
 
         return $events;
+    }
+
+    /**
+     * The configurable products a product is sent under, none when it is sent
+     * on its own. One that is visible itself stands alone as long as none of
+     * its configurable products is shown: its own page still sells it.
+     *
+     * @return int[]
+     */
+    public function getParentIds(Product $product): array
+    {
+        $parentIds = array_values(array_unique(array_map(
+            'intval',
+            (array) $this->configurableType->getParentIdsByChild((int) $product->getId())
+        )));
+        if (empty($parentIds) || (int) $product->getVisibility() === Visibility::VISIBILITY_NOT_VISIBLE) {
+            return $parentIds;
+        }
+
+        foreach ($this->getStoreViewMap() as $storeId => $meta) {
+            foreach ($parentIds as $parentId) {
+                $parent = $this->loadForStore($parentId, $storeId);
+                if ($parent !== null
+                    && $this->isShown($parent)
+                    && in_array($meta['website_id'], $parent->getWebsiteIds())
+                ) {
+                    return $parentIds;
+                }
+            }
+        }
+
+        return [];
     }
 
     /**
@@ -267,7 +299,7 @@ class ProductFormatter
         // A configurable variation is identified as variation-{id} (it lives
         // under its parent), never product-{id} — matching the full event and
         // avoiding a phantom standalone availability record.
-        $isVariation = !empty($this->configurableType->getParentIdsByChild((int) $product->getId()));
+        $isVariation = !empty($this->getParentIds($product));
         $prefix = $isVariation ? 'variation-' : 'product-';
 
         return [[
@@ -305,11 +337,9 @@ class ProductFormatter
                 continue;
             }
 
-            // Stock is not channel-scoped (MSI salable qty / legacy stock item
-            // are global), so read once and fan out across channels.
-            $info = $this->getStockInfo($child);
-            $statuses = array_fill_keys($channels, $info['status']);
-            $quantities = array_fill_keys($channels, $info['quantity']);
+            $info = $this->getStockInfo($child, $channels);
+            $statuses = array_map(static fn (array $stock): string => $stock['status'], $info);
+            $quantities = array_map(static fn (array $stock): ?int => $stock['quantity'], $info);
 
             // Three-state ladder per channel (matches formatConfigurable()
             // and the PrestaShop / WooCommerce reference): a plainly
@@ -317,9 +347,9 @@ class ProductFormatter
             // overridden; a backorder-able child surfaces 'backorder' only
             // while no available child has been seen for that channel.
             foreach ($channels as $channel) {
-                if ($info['status'] === self::AVAILABILITY_AVAILABLE) {
+                if ($statuses[$channel] === self::AVAILABILITY_AVAILABLE) {
                     $childStatusesByChannel[$channel] = self::AVAILABILITY_AVAILABLE;
-                } elseif ($info['status'] === self::AVAILABILITY_BACKORDER
+                } elseif ($statuses[$channel] === self::AVAILABILITY_BACKORDER
                     && $childStatusesByChannel[$channel] !== self::AVAILABILITY_AVAILABLE
                 ) {
                     $childStatusesByChannel[$channel] = self::AVAILABILITY_BACKORDER;
@@ -361,8 +391,8 @@ class ProductFormatter
      * Resolve per-channel availability status + quantity for a standalone
      * (non-configurable) product.
      *
-     * Stock is not language-scoped, so we read it once per channel from the
-     * first store view of that channel — no full store emulation needed.
+     * Stock is not language-scoped. Only a bundle or grouped product needs the
+     * store view itself: isSalable() answers for the current one.
      *
      * @param array<string, int[]> $channelGroups Channel → store view IDs
      * @return array{statuses: array<string, string>, quantities: array<string, int|null>}
@@ -371,12 +401,25 @@ class ProductFormatter
     {
         $channels = array_map('strval', array_keys($channelGroups));
 
-        // Stock is global (not channel/language-scoped) — read once, fan out.
-        $info = $this->getStockInfo($product);
+        if (in_array($product->getTypeId(), self::COMPOSITE_TYPES, true)) {
+            $info = [];
+            foreach ($channelGroups as $channel => $storeViewIds) {
+                $storeId = reset($storeViewIds);
+                $this->emulation->startEnvironmentEmulation($storeId, Area::AREA_FRONTEND, true);
+                try {
+                    $storeProduct = $this->loadForStore((int) $product->getId(), $storeId) ?? $product;
+                    $info[$channel] = $this->getCompositeStockInfo($storeProduct);
+                } finally {
+                    $this->emulation->stopEnvironmentEmulation();
+                }
+            }
+        } else {
+            $info = $this->getStockInfo($product, $channels);
+        }
 
         return [
-            'statuses' => array_fill_keys($channels, $info['status']),
-            'quantities' => array_fill_keys($channels, $info['quantity']),
+            'statuses' => array_map(static fn (array $stock): string => $stock['status'], $info),
+            'quantities' => array_map(static fn (array $stock): ?int => $stock['quantity'], $info),
         ];
     }
 
@@ -498,13 +541,8 @@ class ProductFormatter
                 $this->emulation->startEnvironmentEmulation($storeId, \Magento\Framework\App\Area::AREA_FRONTEND, true);
 
                 try {
-                    /** @var Product $storeProduct */
-                    $storeProduct = $this->productRepository->getById(
-                        (int) $product->getId(),
-                        false,
-                        $storeId
-                    );
-                    if (!$this->isShown($storeProduct)) {
+                    $storeProduct = $this->loadForStore((int) $product->getId(), $storeId);
+                    if ($storeProduct === null || !$this->isShown($storeProduct)) {
                         // Status is website-scoped and visibility is per store
                         // view: its visitors don't see the product here.
                         continue;
@@ -526,7 +564,7 @@ class ProductFormatter
                     if ($isFirstStoreView) {
                         $brand = $this->getBrand($storeProduct);
                         $images = $this->getProductImages($storeProduct);
-                        $stockInfo = $this->getStockInfo($storeProduct);
+                        $stockInfo = $this->getStockInfo($storeProduct, [$channel])[$channel];
                         $availabilityStatus = $stockInfo['status'];
                         $stockQuantity = $stockInfo['quantity'];
                         $minOrderQty = $this->getMinOrderQty($storeProduct);
@@ -642,13 +680,8 @@ class ProductFormatter
                 $this->emulation->startEnvironmentEmulation($storeId, \Magento\Framework\App\Area::AREA_FRONTEND, true);
 
                 try {
-                    /** @var Product $storeProduct */
-                    $storeProduct = $this->productRepository->getById(
-                        (int) $product->getId(),
-                        false,
-                        $storeId
-                    );
-                    if (!$this->isShown($storeProduct)) {
+                    $storeProduct = $this->loadForStore((int) $product->getId(), $storeId);
+                    if ($storeProduct === null || !$this->isShown($storeProduct)) {
                         // Status is website-scoped and visibility is per store
                         // view: its visitors don't see the product here.
                         continue;
@@ -770,7 +803,7 @@ class ProductFormatter
             'links' => $allLinks,
             'attributes' => $allAttributes,
             'categories' => $allCategories,
-            'prices' => $allPrices,
+            'prices' => $this->addMissingParentPrices($allPrices, $childEvents),
             'availability_statuses' => $parentAvailability,
             'stock_quantities' => array_fill_keys(array_map('strval', array_keys($allNames)), null),
             'min_order_quantities' => $allMinQty,
@@ -796,6 +829,42 @@ class ProductFormatter
     }
 
     /**
+     * Magento reads a configurable's price from its price index, which has no
+     * row for a new product until the next scheduled update. The parent then
+     * takes the price of its cheapest variation on sale. While a variation on
+     * sale has no price either, Magento's own lowest price is 0: left as it is.
+     *
+     * @param array<string, array<int, array<string, mixed>>> $parentPrices Channel → price entries
+     * @param array<int, array<string, mixed>> $childEvents
+     * @return array<string, array<int, array<string, mixed>>>
+     */
+    private function addMissingParentPrices(array $parentPrices, array $childEvents): array
+    {
+        foreach ($parentPrices as $channel => $prices) {
+            $onSale = [];
+            foreach (array_column($childEvents, 'data') as $child) {
+                $status = $child['availability_statuses'][$channel] ?? self::AVAILABILITY_OUT_OF_STOCK;
+                if ($status !== self::AVAILABILITY_OUT_OF_STOCK) {
+                    $onSale[] = array_column($child['prices'][$channel], null, 'currency');
+                }
+            }
+
+            $missing = array_diff(array_keys($onSale[0] ?? []), array_column($prices, 'currency'));
+            foreach ($missing as $currency) {
+                $entries = array_column($onSale, $currency);
+                if (count($entries) < count($onSale)) {
+                    continue;
+                }
+                usort($entries, fn (array $a, array $b): int => $a['current_price'] <=> $b['current_price']);
+                unset($entries[0]['tier_prices']);
+                $parentPrices[$channel][] = $entries[0];
+            }
+        }
+
+        return $parentPrices;
+    }
+
+    /**
      * Format a child simple product as a consolidated variation event.
      *
      * @param array<string, int[]> $channelGroups Channel → store view IDs mapping
@@ -816,6 +885,7 @@ class ProductFormatter
         $allStock = [];
         $allMinQty = [];
         $allMaxQty = [];
+        $websiteIds = $child->getWebsiteIds();
 
         foreach ($channelGroups as $channel => $storeViewIds) {
             $channel = (string) $channel;
@@ -831,29 +901,25 @@ class ProductFormatter
             $isFirstStoreView = true;
 
             foreach ($storeViewIds as $storeId) {
+                if (!in_array($this->getStoreViewMap()[$storeId]['website_id'], $websiteIds)) {
+                    continue;
+                }
                 $language = $this->config->getLanguageCode($storeId);
 
                 $this->emulation->startEnvironmentEmulation($storeId, \Magento\Framework\App\Area::AREA_FRONTEND, true);
 
                 try {
-                    /** @var Product $storeParent */
-                    $storeParent = $this->productRepository->getById(
-                        (int) $parent->getId(),
-                        false,
-                        $storeId
-                    );
+                    $storeParent = $this->loadForStore((int) $parent->getId(), $storeId);
 
                     // Re-fetch the child per store so its prices, tier prices,
                     // and store-scoped data (currency, website-scoped tiers)
                     // reflect the emulated store. The $child argument was
                     // loaded once globally via getUsedProducts() and is stale
                     // across channels with different websites/currencies.
-                    /** @var Product $storeChild */
-                    $storeChild = $this->productRepository->getById(
-                        (int) $child->getId(),
-                        false,
-                        $storeId
-                    );
+                    $storeChild = $this->loadForStore((int) $child->getId(), $storeId);
+                    if ($storeParent === null || $storeChild === null) {
+                        continue;
+                    }
                     $storeChild->setStoreId($storeId);
                     // A variation is Not Visible Individually by design; only its parent must be shown.
                     if (!$this->isShown($storeParent) || !$this->isEnabled($storeChild)) {
@@ -872,7 +938,7 @@ class ProductFormatter
                         } catch (\Throwable $e) {
                             continue;
                         }
-                        if ($value) {
+                        if (!in_array($value, self::NO_VALUE, true)) {
                             $variantAttributes[$label] = is_array($value) ? implode(', ', $value) : (string) $value;
                         }
                     }
@@ -896,7 +962,7 @@ class ProductFormatter
                     if ($isFirstStoreView) {
                         $childImages = $this->getProductImages($storeChild);
                         $images = !empty($childImages) ? $childImages : $this->getProductImages($storeParent);
-                        $stockInfo = $this->getStockInfo($storeChild);
+                        $stockInfo = $this->getStockInfo($storeChild, [$channel])[$channel];
                         $minOrderQty = $this->getMinOrderQty($storeChild);
                         $maxOrderQty = $this->getMaxOrderQty($storeChild);
                         $isFirstStoreView = false;
@@ -961,6 +1027,22 @@ class ProductFormatter
         ];
 
         return ['type' => $eventType, 'data' => $data];
+    }
+
+    /**
+     * The product as a store view has it, or null when it was deleted since
+     * this sync read it. That is no error: its delete is sent on its own.
+     */
+    private function loadForStore(int $productId, int $storeId): ?Product
+    {
+        try {
+            /** @var Product $product */
+            $product = $this->productRepository->getById($productId, false, $storeId);
+
+            return $product;
+        } catch (NoSuchEntityException $e) {
+            return null;
+        }
     }
 
     /**
@@ -1045,39 +1127,77 @@ class ProductFormatter
         $currentPrice = (float) $product->getFinalPrice(1);
         $regularPrice = (float) $product->getPrice();
         $fromPricingFramework = false;
+        $catalogInclTax = (bool) $store->getConfig(self::XML_PATH_PRICE_INCLUDES_TAX);
 
         // Configurable parents and dynamic bundles have no price of their own.
-        // A configurable's comes from the pricing framework: its base amounts
-        // carry no tax adjustment (the values do, for a store showing prices
-        // with tax) and are in the store's display currency. A dynamic
-        // bundle's framework amount came converted in a storefront request
-        // and unconverted from the CLI (Magento 2.4.7), so it comes from the
-        // bundle price model instead, which works in base currency, on the
+        // A configurable's final price is the lowest of its variations', not its
+        // own: with fixed product taxes on, Magento 2.4.8 adds the tax to that
+        // and 2.4.9 takes it off. Its regular price is the base amount, which
+        // carries no tax, or the plain value where catalog prices include tax.
+        // All are in the store's display currency but that plain value. A
+        // dynamic bundle's framework amount came converted in a storefront
+        // request and unconverted from the CLI (Magento 2.4.7), so it comes from
+        // the bundle price model instead, which works in base currency, on the
         // catalog's own tax basis.
         if ($product->getTypeId() === Configurable::TYPE_CODE) {
             try {
-                $priceInfo = $product->getPriceInfo();
-                $frameworkPrice = (float) $priceInfo->getPrice('final_price')->getAmount()->getBaseAmount();
+                $frameworkPrice = $this->getLowestFinalPrice($product);
                 if ($frameworkPrice > 0) {
                     $currentPrice = $frameworkPrice;
-                    $regularPrice = (float) $priceInfo->getPrice('regular_price')->getAmount()->getBaseAmount();
+                    $regular = $product->getPriceInfo()->getPrice('regular_price');
+                    $regularPrice = (float) ($catalogInclTax
+                        ? $regular->getValue()
+                        : $regular->getAmount()->getBaseAmount());
+                    if (abs($regularPrice - $currentPrice) < 0.000001) {
+                        // A fixed product tax added and taken off again leaves a trace: not a reduction.
+                        $regularPrice = $currentPrice;
+                    }
                     $fromPricingFramework = true;
                 }
             } catch (\Throwable $e) {
                 // Keep getFinalPrice().
             }
-        } elseif ($product->getTypeId() === 'bundle' && $currentPrice <= 0) {
+        } elseif ($product->getTypeId() === 'bundle') {
             try {
-                /** @var \Magento\Bundle\Model\Product\Price $bundlePrice */
+                /** @var BundlePrice $bundlePrice */
                 $bundlePrice = $product->getPriceModel();
-                $currentPrice = (float) $bundlePrice->getTotalPrices(
-                    $product,
-                    'min',
-                    (bool) $store->getConfig(self::XML_PATH_PRICE_INCLUDES_TAX),
-                    true
-                );
-                // The product page shows a dynamic bundle as From/To, never as reduced.
-                $regularPrice = $currentPrice;
+                $this->loadPartsIfSoldOut($product);
+                if ((int) $product->getPriceType() === BundlePrice::PRICE_TYPE_FIXED) {
+                    // "From" on the product page: the bundle's own price and the
+                    // cheapest choice of every required option.
+                    $parts = $fullParts = 0.0;
+                    foreach ($bundlePrice->getOptions($product) as $option) {
+                        $choices = $option->getRequired() ? (array) $option->getSelections() : [];
+                        $choices = array_filter($choices, fn ($part) => $part->isSalable());
+                        $parts += min(array_map(fn ($part) => (float) $bundlePrice->getSelectionFinalTotalPrice(
+                            $product,
+                            $part,
+                            1,
+                            (float) $part->getSelectionQty()
+                        ), $choices) ?: [0]);
+                        $fullParts += min(array_map(fn ($part) => ($part->getSelectionPriceType()
+                            ? $regularPrice * ($part->getSelectionPriceValue() / 100)
+                            : $part->getSelectionPriceValue()) * $part->getSelectionQty(), $choices) ?: [0]);
+                    }
+                    if ($fullParts > 0) {
+                        $currentPrice += $parts;
+                        $regularPrice += $fullParts;
+                        // A bundle's tiers are percentages, off the parts too.
+                        $product = (clone $product)->setData('tier_price', array_map(fn (array $tier) => [
+                            'website_price' => $regularPrice * (1 - ($tier['percentage_value'] ?? 0) / 100),
+                        ] + $tier, (array) $product->getData('tier_price')));
+                    }
+                }
+                if ($currentPrice <= 0) {
+                    $currentPrice = (float) $bundlePrice->getTotalPrices(
+                        $product,
+                        'min',
+                        $catalogInclTax,
+                        true
+                    );
+                    // The product page shows a dynamic bundle as From/To, never as reduced.
+                    $regularPrice = $currentPrice;
+                }
             } catch (\Throwable $e) {
                 // Fall through to the zero-price check below.
             }
@@ -1090,7 +1210,12 @@ class ProductFormatter
                 $displayRate = (float) $store->getBaseCurrency()->getRate($store->getCurrentCurrencyCode());
                 if ($displayRate > 0) {
                     $currentPrice /= $displayRate;
-                    $regularPrice /= $displayRate;
+                    if (!$catalogInclTax) {
+                        $regularPrice /= $displayRate;
+                    } elseif (abs($regularPrice - $currentPrice) * $displayRate < 0.01) {
+                        // Only the current price was rounded on the way: not a reduction.
+                        $currentPrice = $regularPrice;
+                    }
                 }
             } catch (\Throwable $e) {
                 // Best-effort: fall back to raw value.
@@ -1245,6 +1370,48 @@ class ProductFormatter
     }
 
     /**
+     * The lowest final price of the variations Magento prices a configurable
+     * product by, as the catalog has it, in the store's display currency.
+     */
+    private function getLowestFinalPrice(Product $configurable): float
+    {
+        $this->lowestPriceOptions ??= ObjectManager::getInstance()->get(LowestPriceOptionsProviderInterface::class);
+        $prices = array_map(
+            fn (Product $variation): float => (float) $variation->getPriceInfo()->getPrice('final_price')->getValue(),
+            $this->lowestPriceOptions->getProducts($configurable)
+        );
+
+        return $prices ? min($prices) : 0.0;
+    }
+
+    /**
+     * A storefront request leaves sold-out products out of every collection,
+     * so a sold-out bundle had no price there, or only that of the parts
+     * still in stock. Loaded here first, the price model finds all of them;
+     * if that fails, it reads them itself, as it does for any other bundle.
+     */
+    private function loadPartsIfSoldOut(Product $bundle): void
+    {
+        try {
+            if ($bundle->isSalable()) {
+                return;
+            }
+            /** @var \Magento\Bundle\Model\Product\Type $type */
+            $type = $bundle->getTypeInstance();
+            $type->setStoreFilter($bundle->getStoreId(), $bundle);
+            $parts = $type->getSelectionsCollection($type->getOptionsIds($bundle), $bundle);
+            // The flag Magento sets once its stock filter is applied.
+            $parts->setFlag('has_stock_status_filter', true);
+            $type->getOptionsCollection($bundle)->appendSelections($parts, false, false);
+        } catch (\Throwable $e) {
+            $this->logger->warning('Emporiqa: the parts of a sold-out bundle could not be read', [
+                'product_id' => $bundle->getId(),
+                'error' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
      * Extract the website_id a tier price is scoped to.
      *
      * Magento exposes this either via a direct getter (legacy) or via
@@ -1275,23 +1442,54 @@ class ProductFormatter
     }
 
     /**
-     * The description as the product page shows it: Magento's catalog output
+     * The short description, then the description, as on the product page.
+     * Without the short one when its text is in the description too. A text
+     * that cannot be rendered is left out: it must not cost the product its
+     * price and stock.
+     */
+    private function renderDescription(Product $product): string
+    {
+        $texts = ['description' => $product->getDescription(), 'short_description' => $product->getShortDescription()];
+        foreach ($texts as $code => $html) {
+            try {
+                $texts[$code] = $this->renderText($product, (string) $html, $code);
+            } catch (\Throwable $e) {
+                $texts[$code] = '';
+                $this->logger->warning('Emporiqa: a product text could not be read and was not sent', [
+                    'product_id' => $product->getId(),
+                    'attribute' => $code,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+        ['description' => $long, 'short_description' => $short] = $texts;
+
+        $textOf = fn (string $html): string => (string) preg_replace(
+            '/\s+/u',
+            '',
+            $this->decodeEntities(strip_tags($html))
+        );
+        $text = $textOf($short);
+
+        return $text === '' || str_contains($textOf($long), $text) ? $long : trim($short . "\n" . $long);
+    }
+
+    /**
+     * A text as the product page shows it: Magento's catalog output
      * helper resolves {{widget}} / {{block}} / {{media}} directives and Page
      * Builder content (or escapes the text when HTML isn't allowed on the
      * storefront). Widget templates only exist in the frontend area, so this
      * runs in that area; from the admin, CLI or a queue consumer a widget
-     * would otherwise fail and replace the whole description with an error.
+     * would otherwise fail and replace the whole text with an error.
      *
-     * @throws \RuntimeException When the description could not be rendered
+     * @throws \RuntimeException When the text could not be rendered
      */
-    private function renderDescription(Product $product): string
+    private function renderText(Product $product, string $html, string $code): string
     {
         return $this->getStorefrontUrl()->typedLinks(
-            $this->stripHtmlForText(
-                $this->renderAttribute($product, (string) $product->getDescription(), 'description')
-            ),
+            $this->stripHtmlForText($this->renderAttribute($product, $html, $code)),
             (int) $this->storeManager->getStore()->getId(),
-            ['product_id' => $product->getId(), 'attribute' => 'description']
+            ['product_id' => $product->getId(), 'attribute' => $code]
         );
     }
 
@@ -1301,7 +1499,14 @@ class ProductFormatter
             return $html;
         }
 
-        $render = fn (): string => (string) $this->outputHelper->productAttribute($product, $html, $code);
+        $render = function () use ($product, $html, $code): string {
+            try {
+                return (string) $this->outputHelper->productAttribute($product, $html, $code);
+            } catch (\Throwable $e) {
+                // Up to Magento 2.4.6 the emulated area below stays set after an \Error.
+                throw new \RuntimeException("Rendering the $code failed: " . $e->getMessage(), 0, $e);
+            }
+        };
         try {
             $area = $this->appState->getAreaCode();
         } catch (LocalizedException $e) {
@@ -1463,91 +1668,120 @@ class ProductFormatter
         return in_array($product->getTypeId(), ['virtual', 'downloadable'], true);
     }
 
-    private function getStockInfo(Product $product): array
+    /**
+     * Status and quantity for each website (channel), read from Magento once.
+     *
+     * @param string[] $channels
+     * @return array<string, array{status: string, quantity: int|null}>
+     */
+    private function getStockInfo(Product $product, array $channels): array
     {
         if (in_array($product->getTypeId(), self::COMPOSITE_TYPES, true)) {
-            return $this->getCompositeStockInfo($product);
+            return array_fill_keys($channels, $this->getCompositeStockInfo($product));
         }
 
-        // Try MSI first
+        $salableData = [];
         if ($this->salableQtyService !== null) {
             try {
                 $salableData = $this->salableQtyService->execute($product->getSku());
-                if (!empty($salableData)) {
-                    $totalQty = 0;
-                    foreach ($salableData as $stockData) {
-                        $totalQty += (float) ($stockData['qty'] ?? 0);
-                    }
-                    if ($totalQty > 0) {
-                        return [
-                            'status' => self::AVAILABILITY_AVAILABLE,
-                            'quantity' => (int) $totalQty,
-                        ];
-                    }
-
-                    // Salable qty is 0, but that does not by itself mean the item
-                    // is unsellable: an unmanaged (manage_stock=No) item is sold
-                    // as unlimited, and a managed item with backorders enabled is
-                    // still orderable. Consult the same sellability signals as the
-                    // legacy branch so the chat is not told an in-fact-sellable
-                    // item is plain out_of_stock.
-                    try {
-                        $stockItem = $this->stockRegistry->getStockItem($product->getId());
-                        if (!(bool) $stockItem->getManageStock()) {
-                            return [
-                                'status' => self::AVAILABILITY_AVAILABLE,
-                                'quantity' => null,
-                            ];
-                        }
-                        if ($stockItem->getBackorders() > 0) {
-                            return [
-                                'status' => self::AVAILABILITY_BACKORDER,
-                                'quantity' => (int) $totalQty,
-                            ];
-                        }
-                    } catch (\Throwable $e) {
-                        // Stock-item read failed; fall through to the
-                        // out_of_stock default below (the legacy branch would
-                        // hit the same failing getStockItem() call anyway).
-                    }
-
-                    return [
-                        'status' => self::AVAILABILITY_OUT_OF_STOCK,
-                        'quantity' => (int) $totalQty,
-                    ];
-                }
             } catch (\Throwable $e) {
                 // Fall through to legacy stock
             }
         }
+        if (empty($salableData)) {
+            return array_fill_keys($channels, $this->getLegacyStockInfo($product));
+        }
 
-        // Legacy CatalogInventory fallback
+        $info = [];
+        foreach ($channels as $channel) {
+            $info[$channel] = $this->getSalableStockInfo($product, $salableData, $channel);
+        }
+
+        return $info;
+    }
+
+    /**
+     * What one website sells: the salable quantity of its own MSI stock.
+     *
+     * @param array<int, array<string, mixed>> $salableData One entry per stock the product is in
+     * @return array{status: string, quantity: int|null}
+     */
+    private function getSalableStockInfo(Product $product, array $salableData, string $channel): array
+    {
+        $stockId = $this->salableQtyService->getWebsiteStockId($channel);
+        if ($stockId !== null) {
+            $salableData = array_filter(
+                $salableData,
+                static fn (array $stock): bool => (int) ($stock['stock_id'] ?? 0) === $stockId
+            );
+        }
+
+        $totalQty = 0;
+        foreach ($salableData as $stockData) {
+            $totalQty += (float) ($stockData['qty'] ?? 0);
+        }
+        if ($totalQty > 0) {
+            return [
+                'status' => self::AVAILABILITY_AVAILABLE,
+                'quantity' => (int) $totalQty,
+            ];
+        }
+
+        // Salable qty is 0, but that does not by itself mean the item
+        // is unsellable: an unmanaged (manage_stock=No) item is sold
+        // as unlimited, and a managed item with backorders enabled is
+        // still orderable. Consult the same sellability signals as the
+        // legacy branch so the chat is not told an in-fact-sellable
+        // item is plain out_of_stock. A product outside the website's
+        // stock is not sold there whatever they say.
+        if (!empty($salableData)) {
+            try {
+                $stockItem = $this->stockRegistry->getStockItem($product->getId());
+                if (!(bool) $stockItem->getManageStock()) {
+                    return [
+                        'status' => self::AVAILABILITY_AVAILABLE,
+                        'quantity' => null,
+                    ];
+                }
+                if ($stockItem->getBackorders() > 0) {
+                    return [
+                        'status' => self::AVAILABILITY_BACKORDER,
+                        'quantity' => (int) $totalQty,
+                    ];
+                }
+            } catch (\Throwable $e) {
+                // Stock-item read failed: out of stock.
+            }
+        }
+
+        return [
+            'status' => self::AVAILABILITY_OUT_OF_STOCK,
+            'quantity' => (int) $totalQty,
+        ];
+    }
+
+    /**
+     * Stock of a shop without Magento's inventory modules (CatalogInventory).
+     *
+     * @return array{status: string, quantity: int|null}
+     */
+    private function getLegacyStockInfo(Product $product): array
+    {
         try {
             $stockItem = $this->stockRegistry->getStockItem($product->getId());
-            $isInStock = $stockItem->getIsInStock();
             $manageStock = (bool) $stockItem->getManageStock();
             $qty = $manageStock ? (int) $stockItem->getQty() : null;
 
-            // When stock is managed, derive availability from the live quantity
-            // + backorders rather than the denormalized is_in_stock flag.
-            // Magento can update is_in_stock separately from (and a beat after)
-            // the quantity, so at the moment our stock-change observer fires it
-            // may still hold the pre-save value — leaking a stale "available"
-            // for a just-sold-out item, or "out_of_stock" for a just-restocked
-            // one (with quantity > 0). The quantity is already correct at that
-            // point. Unmanaged stock has no quantity, so it falls back to the
-            // is_in_stock flag. Mirrors the WooCommerce formatter fix.
-            if ($manageStock) {
-                if ($qty > 0) {
-                    $status = self::AVAILABILITY_AVAILABLE;
-                } elseif ($stockItem->getBackorders() > 0) {
-                    $status = self::AVAILABILITY_BACKORDER;
-                } else {
-                    $status = self::AVAILABILITY_OUT_OF_STOCK;
-                }
+            // Magento sells nothing that is set to "Out of Stock", whatever
+            // the quantity. Both are read once the stock change is complete:
+            // it is queued, not sent from within its save.
+            if (!$stockItem->getIsInStock()) {
+                $status = self::AVAILABILITY_OUT_OF_STOCK;
+            } elseif (!$manageStock || $qty > 0) {
+                $status = self::AVAILABILITY_AVAILABLE;
             } else {
-                $status = $isInStock
-                    ? self::AVAILABILITY_AVAILABLE
+                $status = $stockItem->getBackorders() > 0
+                    ? self::AVAILABILITY_BACKORDER
                     : self::AVAILABILITY_OUT_OF_STOCK;
             }
 
@@ -1606,7 +1840,10 @@ class ProductFormatter
 
         try {
             $collection = $this->categoryCollectionFactory->create();
-            $collection->addAttributeToSelect(['name', 'path']);
+            $collection->addAttributeToSelect(['name', 'path', 'is_active']);
+            /** @var \Magento\Store\Model\Store $store */
+            $store = $this->storeManager->getStore();
+            $rootId = (int) $store->getRootCategoryId();
             $collection->addFieldToFilter('entity_id', ['in' => $categoryIds]);
 
             // Build ID-to-name map for all assigned categories + their parents
@@ -1615,6 +1852,9 @@ class ProductFormatter
             foreach ($collection as $category) {
                 $catId = (int) $category->getId();
                 $pathIds = explode('/', $category->getPath());
+                if (!$category->getIsActive() || (int) ($pathIds[1] ?? 0) !== $rootId) {
+                    continue; // This store view's visitors never see it.
+                }
                 $pathMap[$catId] = $pathIds;
                 foreach ($pathIds as $pid) {
                     $allCatIds[(int) $pid] = true;
@@ -1625,10 +1865,12 @@ class ProductFormatter
             $nameMap = [];
             if (!empty($allCatIds)) {
                 $parentCollection = $this->categoryCollectionFactory->create();
-                $parentCollection->addAttributeToSelect('name');
+                $parentCollection->addAttributeToSelect(['name', 'is_active']);
                 $parentCollection->addFieldToFilter('entity_id', ['in' => array_keys($allCatIds)]);
                 foreach ($parentCollection as $cat) {
-                    $nameMap[(int) $cat->getId()] = $cat->getName();
+                    if ($cat->getIsActive()) {
+                        $nameMap[(int) $cat->getId()] = $cat->getName();
+                    }
                 }
                 $parentCollection->clear();
             }
@@ -1742,7 +1984,7 @@ class ProductFormatter
             } catch (\Throwable $e) {
                 continue;
             }
-            if ($value && $value !== '') {
+            if (!in_array($value, self::NO_VALUE, true)) {
                 $label = $attribute->getStoreLabel() ?: $code;
                 $attributes[$label] = is_array($value) ? implode(', ', $value) : (string) $value;
             }

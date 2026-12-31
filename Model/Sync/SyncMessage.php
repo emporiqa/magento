@@ -19,7 +19,8 @@ namespace Emporiqa\ChatAssistant\Model\Sync;
  * - number:  chunk number (chunk), expected chunk count (finish), 0 (live)
  * - attempt: how many times this work was re-queued after a failure
  * - since:   Unix time of the first of those failures, 0 when it hasn't failed
- * - flag:    finish: the run's nonce; live: "c" for newly created items; otherwise "-"
+ * - flag:    finish: the run's nonce; live: "c" for newly created items, "m" for variations
+ *            taken off a configurable product or added to one; otherwise "-"
  * - ids:     comma-separated entity IDs
  *
  * The fixed field order lets RunTracker find a session's messages with a
@@ -38,6 +39,7 @@ class SyncMessage
     public const VERSION = 'v1';
     private const EMPTY_FIELD = '-';
     private const CREATED_FLAG = 'c';
+    private const MOVED_VARIATION_FLAG = 'm';
 
     /**
      * @param int[] $ids
@@ -69,9 +71,15 @@ class SyncMessage
     /**
      * @param int[] $ids
      */
-    public static function live(string $entity, array $ids, bool $created = false): self
-    {
-        return new self(self::KIND_LIVE, $entity, null, 0, 0, $created ? self::CREATED_FLAG : null, $ids);
+    public static function live(
+        string $entity,
+        array $ids,
+        bool $created = false,
+        bool $movedVariations = false
+    ): self {
+        $flag = $created ? self::CREATED_FLAG : ($movedVariations ? self::MOVED_VARIATION_FLAG : null);
+
+        return new self(self::KIND_LIVE, $entity, null, 0, 0, $flag, $ids);
     }
 
     /**
@@ -198,6 +206,11 @@ class SyncMessage
     public function isCreated(): bool
     {
         return $this->flag === self::CREATED_FLAG;
+    }
+
+    public function hasMovedVariations(): bool
+    {
+        return $this->flag === self::MOVED_VARIATION_FLAG;
     }
 
     /**

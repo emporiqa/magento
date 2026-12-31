@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Emporiqa\ChatAssistant\Model\Sync;
 
+use Emporiqa\ChatAssistant\Model\Inventory\CompositeParents;
 use Emporiqa\ChatAssistant\Model\Queue\SyncPublisher;
 use Psr\Log\LoggerInterface;
 
@@ -44,6 +45,8 @@ class MessageProcessor
         private CacheCleaner $cacheCleaner,
         private Clock $clock,
         private LoggerInterface $logger,
+        // Wired in di.xml; without it a changed part does not re-send its bundle or grouped product.
+        private ?CompositeParents $compositeParents = null,
     ) {}
 
     /**
@@ -73,6 +76,7 @@ class MessageProcessor
         }
 
         try {
+            $startedAt = $this->clock->now();
             $this->cacheCleaner->clean();
             try {
                 $built = $this->eventBuilder->buildForFullSync($entity, $message->getIds());
@@ -88,7 +92,7 @@ class MessageProcessor
                 $budgetSeconds,
                 $message->getAttempt()
             );
-            $this->removeDeletedMeanwhile($entity, $built['events']);
+            $this->resendChangedMeanwhile($entity, $built['events'], $startedAt);
 
             if ($report->getOutcome() === SendReport::FATAL) {
                 // Bad credentials, unknown store, inactive subscription: every
@@ -109,15 +113,49 @@ class MessageProcessor
         }
     }
 
+    /**
+     * Queue the bundle and grouped products these products are part of: their
+     * price follows their parts. They wait behind what is queued already, and
+     * one that waits is not queued again, so an import that changes many parts
+     * sends each of them once, after the last part.
+     *
+     * @param int[] $ids
+     * @return void
+     */
+    private function queueCompositeParents(array $ids): void
+    {
+        try {
+            $parents = array_diff($this->compositeParents?->ofChildren(array_values(array_unique($ids))) ?? [], $ids);
+            // One part can be in thousands of bundles; the waiting check compares text for every ID.
+            foreach (array_chunk($parents, 100) as $chunk) {
+                $this->publisher->publishLive(
+                    SyncMessage::ENTITY_PRODUCTS,
+                    array_diff($chunk, $this->runTracker->findWaitingLiveProductIds($chunk))
+                );
+            }
+        } catch (\Throwable $e) {
+            $this->logger->error('Emporiqa: failed to queue the bundle or grouped products of a changed product', [
+                'product_ids' => $ids,
+                'error' => $e->getMessage(),
+            ]);
+        }
+    }
+
     private function processLive(SyncMessage $message, int $budgetSeconds): ?int
     {
         $entity = $message->getEntity();
 
         $this->cacheCleaner->clean();
         try {
-            $built = $this->eventBuilder->buildForLive($entity, $message->getIds(), $message->isCreated());
+            $built = $message->hasMovedVariations()
+                ? $this->eventBuilder->buildForMovedVariations($message->getIds())
+                : $this->eventBuilder->buildForLive($entity, $message->getIds(), $message->isCreated());
         } catch (\Throwable $e) {
             return $this->settle($message, $this->failedReport($e), []);
+        }
+
+        if ($entity === SyncMessage::ENTITY_PRODUCTS) {
+            $this->queueCompositeParents([...$message->getIds(), ...$this->eventBuilder->getIds($built['events'])]);
         }
 
         // While a full sync runs, tag live changes with its session so Emporiqa
@@ -130,31 +168,37 @@ class MessageProcessor
         }
 
         $report = $this->eventSender->send($events, $budgetSeconds, $message->getAttempt());
-        $this->removeDeletedMeanwhile($entity, $events);
+        $this->resendChangedMeanwhile($entity, $events);
 
         return $this->settle($message, $report, $built['failed']);
     }
 
     /**
-     * Remove products that were deleted after their events were built.
+     * Queue what was deleted or changed while its older copy was on its way.
      *
-     * Their delete leaves through another queue and may have arrived first, so
-     * these events brought them back. The live queue sends the delete again.
+     * A delete leaves through another queue, and during a full sync so does
+     * every change. When it arrived first, the copy just sent replaced it, so
+     * the live queue sends it again.
      *
      * @param string $entity
      * @param array<int, array<string, mixed>> $events What was just sent
+     * @param int|null $startedAt Full sync only: when its items began to be read
      * @return void
      */
-    private function removeDeletedMeanwhile(string $entity, array $events): void
+    private function resendChangedMeanwhile(string $entity, array $events, ?int $startedAt = null): void
     {
-        if ($entity !== SyncMessage::ENTITY_PRODUCTS) {
-            return;
-        }
-
         try {
-            $this->publisher->publishLive($entity, $this->eventBuilder->findDeletedProductIds($events));
+            $ids = $entity === SyncMessage::ENTITY_PRODUCTS ? $this->eventBuilder->findDeletedProductIds($events) : [];
+            if ($startedAt !== null) {
+                array_push($ids, ...$this->runTracker->findIdsSentSince(
+                    $entity,
+                    $this->eventBuilder->getIds($events),
+                    $this->clock->now() - $startedAt
+                ));
+            }
+            $this->publisher->publishLive($entity, $ids);
         } catch (\Throwable $e) {
-            $this->logger->warning('Emporiqa: could not check for products deleted during a sync', [
+            $this->logger->warning('Emporiqa: could not check for changes made during a sync', [
                 'error' => $e->getMessage(),
             ]);
         }

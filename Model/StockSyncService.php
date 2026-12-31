@@ -121,22 +121,26 @@ class StockSyncService
      * once it is current. A parent's own pass queues nothing further (a
      * bundle or grouped product is nobody's child), so this never loops.
      *
+     * A product being saved in full is left out: once it is sent, its bundle
+     * and grouped products follow in full too (MessageProcessor).
+     *
      * @param int[] $productIds
      */
     private function deferCompositeParents(array $productIds): void
     {
-        $parents = [];
-        foreach (array_unique($productIds) as $productId) {
-            try {
-                array_push($parents, ...$this->compositeParents->ofChild((int) $productId));
-            } catch (\Throwable $e) {
-                $this->logger->error('Emporiqa: Failed to find bundle or grouped parents after a stock change', [
-                    'product_id' => $productId,
-                    'error' => $e->getMessage(),
-                ]);
-            }
+        $changed = array_values(array_filter(
+            $productIds,
+            fn (int $id): bool => !$this->syncRegistry->isFullySynced($id)
+        ));
+        try {
+            $parents = array_values(array_diff($this->compositeParents->ofChildren($changed), $productIds));
+        } catch (\Throwable $e) {
+            $this->logger->error('Emporiqa: Failed to find bundle or grouped parents after a stock change', [
+                'product_ids' => $productIds,
+                'error' => $e->getMessage(),
+            ]);
+            return;
         }
-        $parents = array_values(array_diff(array_unique($parents), $productIds));
         if (!empty($parents)) {
             $this->stockSyncPublisher->publish($parents);
         }
@@ -191,6 +195,20 @@ class StockSyncService
         }
 
         $this->stockSyncPublisher->publish($productIds);
+    }
+
+    /**
+     * Queue the product of a saved stock item. Read later, not here: Magento
+     * updates the amount it sells from only after the stock item's save.
+     *
+     * @param int $productId
+     * @return void
+     */
+    public function deferSyncAfterStockSave(int $productId): void
+    {
+        if (!$this->syncRegistry->isFullySynced($productId)) {
+            $this->deferSyncByProductIds([$productId]);
+        }
     }
 
     /**

@@ -7,6 +7,7 @@ namespace Emporiqa\ChatAssistant\Model\Sync;
 use Emporiqa\ChatAssistant\Model\Config;
 use Magento\Catalog\Model\Product\Attribute\Source\Status;
 use Magento\Catalog\Model\Product\Visibility;
+use Magento\Catalog\Model\ResourceModel\Product\Collection as ProductCollection;
 use Magento\Catalog\Model\ResourceModel\Product\CollectionFactory as ProductCollectionFactory;
 use Magento\Cms\Model\ResourceModel\Page\CollectionFactory as PageCollectionFactory;
 use Magento\Framework\DB\Select;
@@ -15,8 +16,9 @@ use Magento\Store\Model\StoreManagerInterface;
 /**
  * Lists the IDs a full sync must send: products that are enabled and
  * individually visible in at least one enabled store view (status and
- * visibility can differ per store view; configurable children go out with
- * their parent), and active CMS pages.
+ * visibility can differ per store view), and active CMS pages. A variation of
+ * a configurable product that is shown goes out with it only, even when it is
+ * visible itself: listed too, it would send each whole family once more.
  *
  * Pages through the table by ID (`WHERE id > last ORDER BY id`), never by
  * offset, so rows added or removed during the walk can't shift a page and
@@ -99,24 +101,42 @@ class ItemIdProvider
      */
     private function fetchProductIds(int $afterId, int $storeId, int $websiteId, int $limit = self::PAGE_SIZE): array
     {
-        $collection = $this->productCollectionFactory->create();
-        $collection->setStoreId($storeId);
-        $collection->addWebsiteFilter([$websiteId]);
-        $collection->addAttributeToFilter('status', Status::STATUS_ENABLED);
-        $collection->addAttributeToFilter('visibility', ['neq' => Visibility::VISIBILITY_NOT_VISIBLE]);
+        $collection = $this->shownProducts($storeId, $websiteId);
         $collection->addFieldToFilter('entity_id', ['gt' => $afterId]);
 
+        $connection = $collection->getConnection();
+        // Adobe Commerce links variations by row_id (content staging).
+        $link = $connection->tableColumnExists($collection->getTable('catalog_product_entity'), 'row_id')
+            ? 'row_id'
+            : 'entity_id';
+        $parents = clone $this->shownProducts($storeId, $websiteId)->getSelect();
+        $parents->reset(Select::COLUMNS)->reset(Select::ORDER)->columns(["e.{$link}"]);
+        $variations = $connection->select()
+            ->from($collection->getTable('catalog_product_super_link'), ['product_id'])
+            ->where('parent_id IN ?', $parents);
         $select = clone $collection->getSelect();
         $select->reset(Select::COLUMNS)
             ->reset(Select::ORDER)
             ->reset(Select::LIMIT_COUNT)
             ->reset(Select::LIMIT_OFFSET)
             ->columns(['e.entity_id'])
+            ->where('e.entity_id NOT IN ?', $variations)
             ->distinct(true)
             ->order('e.entity_id ' . Select::SQL_ASC)
             ->limit($limit);
 
-        return array_map('intval', $collection->getConnection()->fetchCol($select));
+        return array_map('intval', $connection->fetchCol($select));
+    }
+
+    private function shownProducts(int $storeId, int $websiteId): ProductCollection
+    {
+        $collection = $this->productCollectionFactory->create();
+        $collection->setStoreId($storeId);
+        $collection->addWebsiteFilter([$websiteId]);
+        $collection->addAttributeToFilter('status', Status::STATUS_ENABLED);
+        $collection->addAttributeToFilter('visibility', ['neq' => Visibility::VISIBILITY_NOT_VISIBLE]);
+
+        return $collection;
     }
 
     /**

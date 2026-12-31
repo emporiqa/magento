@@ -75,6 +75,15 @@ class SyncPublisherTest extends TestCase
         $this->syncPublisher->publishLive('products', [5], true);
     }
 
+    public function testMovedVariationsAreMarkedInTheMessage(): void
+    {
+        $this->publisher->expects($this->once())
+            ->method('publish')
+            ->with('emporiqa.sync.live', 'v1|live|products|-|0|0|0|m|5');
+
+        $this->syncPublisher->publishLive('products', [5], false, true);
+    }
+
     public function testFullSyncMessagesGoToTheFullSyncTopic(): void
     {
         $this->publisher->expects($this->once())

@@ -16,9 +16,10 @@ use Psr\Log\LoggerInterface;
 /**
  * Captures Emporiqa session ID at checkout and sends the order.completed webhook.
  *
- * Fires on checkout_submit_all_after (frontend only). This ensures the webhook
- * is sent at order placement — before any payment state transitions. The
- * OrderCompleteObserver serves as a fallback for admin/API-created orders.
+ * Fires on sales_model_service_quote_submit_success, and again on
+ * checkout_submit_all_after for the orders of multishipping, which skip the
+ * first (see etc/events.xml). This ensures the webhook is sent at order
+ * placement — before any payment state transitions — and once per order.
  */
 class CheckoutSessionObserver implements ObserverInterface
 {
@@ -40,41 +41,35 @@ class CheckoutSessionObserver implements ObserverInterface
         }
 
         try {
-            /** @var Order|null $order */
-            $order = $observer->getEvent()->getData('order');
-            if (!$order instanceof Order) {
-                $orders = $observer->getEvent()->getData('orders');
-                if (is_array($orders) && !empty($orders)) {
-                    $order = reset($orders);
+            $event = $observer->getEvent();
+            foreach ($event->getData('orders') ?: [$event->getData('order')] as $order) {
+                if ($order instanceof Order && $order->getId() && !$order->getData('emporiqa_order_tracked')) {
+                    $this->track($order);
                 }
-            }
-
-            if (!$order instanceof Order || !$order->getId()) {
-                return;
-            }
-
-            // Capture Emporiqa chat session ID from cookie
-            $sessionId = '';
-            $raw = (string) $this->cookieManager->getCookie(self::COOKIE_NAME);
-            $raw = mb_substr($raw, 0, self::MAX_SESSION_ID_LENGTH);
-
-            if ($raw !== '' && preg_match('/^[a-zA-Z0-9_\-\.]+$/', $raw)) {
-                $sessionId = $raw;
-                $order->setData('emporiqa_session_id', $raw);
-                $this->orderResource->saveAttribute($order, 'emporiqa_session_id');
-            }
-
-            // Send order.completed webhook immediately at placement
-            if (!$order->getData('emporiqa_order_tracked')) {
-                $this->sendOrderWebhook($order, $sessionId);
-                $order->setData('emporiqa_order_tracked', 1);
-                $this->orderResource->saveAttribute($order, 'emporiqa_order_tracked');
             }
         } catch (\Throwable $e) {
             $this->logger->error('Emporiqa: Failed to capture checkout session', [
                 'error' => $e->getMessage(),
             ]);
         }
+    }
+
+    private function track(Order $order): void
+    {
+        // Capture Emporiqa chat session ID from cookie
+        $sessionId = '';
+        $raw = (string) $this->cookieManager->getCookie(self::COOKIE_NAME);
+        $raw = mb_substr($raw, 0, self::MAX_SESSION_ID_LENGTH);
+
+        if ($raw !== '' && preg_match('/^[a-zA-Z0-9_\-\.]+$/', $raw)) {
+            $sessionId = $raw;
+            $order->setData('emporiqa_session_id', $raw);
+            $this->orderResource->saveAttribute($order, 'emporiqa_session_id');
+        }
+
+        $this->sendOrderWebhook($order, $sessionId);
+        $order->setData('emporiqa_order_tracked', 1);
+        $this->orderResource->saveAttribute($order, 'emporiqa_order_tracked');
     }
 
     private function sendOrderWebhook(Order $order, string $sessionId): void

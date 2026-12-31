@@ -208,6 +208,55 @@ class RunTracker
     }
 
     /**
+     * Which of $ids a consumer sent, or is sending, on its own since $seconds
+     * ago: changes on the live queue, stock and deletes on the webhook queue.
+     *
+     * @param string $entity
+     * @param int[] $ids
+     * @param int $seconds
+     * @return int[]
+     */
+    public function findIdsSentSince(string $entity, array $ids, int $seconds): array
+    {
+        if (empty($ids)) {
+            return [];
+        }
+
+        $connection = $this->resource->getConnection();
+        $rows = $connection->fetchAll(
+            $connection->select()
+                ->from(['s' => $this->resource->getTableName('queue_message_status')], [])
+                ->joinInner(['q' => $this->resource->getTableName('queue')], 'q.id = s.queue_id', ['name'])
+                ->joinInner(['m' => $this->resource->getTableName('queue_message')], 'm.id = s.message_id', ['body'])
+                ->where('q.name IN (?)', [self::LIVE_QUEUE, self::WEBHOOK_QUEUE])
+                ->where('s.status IN (?)', [self::STATUS_IN_PROGRESS, self::STATUS_COMPLETE])
+                // One second more: updated_at has no fractions.
+                ->where('s.updated_at >= NOW() - INTERVAL ? SECOND', $seconds + 1)
+        );
+
+        $number = '/identification_number\W+' . ($entity === SyncMessage::ENTITY_PAGES ? 'page' : '(?:product|variation)')
+            . '-(\d+)/';
+        $sent = [];
+        foreach ($rows as $row) {
+            if ($row['name'] === self::WEBHOOK_QUEUE) {
+                preg_match_all($number, (string) $row['body'], $matches);
+                array_push($sent, ...array_map('intval', $matches[1]));
+                continue;
+            }
+            try {
+                $message = SyncMessage::fromString((string) json_decode((string) $row['body'], true));
+            } catch (\InvalidArgumentException $e) {
+                continue;
+            }
+            if ($message->getEntity() === $entity) {
+                array_push($sent, ...$message->getIds());
+            }
+        }
+
+        return array_values(array_intersect($ids, $sent));
+    }
+
+    /**
      * Per-queue snapshot for the dashboard.
      *
      * @param string[] $queueNames

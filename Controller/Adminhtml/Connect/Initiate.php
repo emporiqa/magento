@@ -51,6 +51,15 @@ class Initiate extends Action implements HttpGetActionInterface
             return $this->redirectToSettings();
         }
 
+        if ($this->connectService->areCredentialsLocked()) {
+            $message = (string) __(
+                'The Emporiqa Store ID or Connection Secret is fixed in app/etc/config.php, app/etc/env.php or an environment variable, so Magento would ignore a new connection. Remove store_id and webhook_secret under emporiqa > general there, run bin/magento app:config:import and bin/magento cache:flush, then click Connect again.'
+            );
+            $this->connectService->setLastError('credentials_locked: ' . $message);
+            $this->messageManager->addErrorMessage($message);
+            return $this->redirectToSettings();
+        }
+
         $params = $this->connectService->mintHandshake();
         if ($params === null) {
             $this->connectService->setLastError('persist_failed');

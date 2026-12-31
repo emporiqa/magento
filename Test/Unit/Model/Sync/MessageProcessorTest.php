@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Emporiqa\ChatAssistant\Test\Unit\Model\Sync;
 
+use Emporiqa\ChatAssistant\Model\Inventory\CompositeParents;
 use Emporiqa\ChatAssistant\Model\Queue\SyncPublisher;
 use Emporiqa\ChatAssistant\Model\Sync\CacheCleaner;
 use Emporiqa\ChatAssistant\Model\Sync\Clock;
@@ -33,6 +34,7 @@ class MessageProcessorTest extends TestCase
     private EventBuilder&MockObject $eventBuilder;
     private EventSender&MockObject $eventSender;
     private SyncPublisher&MockObject $publisher;
+    private CompositeParents&MockObject $compositeParents;
 
     /** @var array<string, mixed>|null */
     private ?array $state;
@@ -53,6 +55,7 @@ class MessageProcessorTest extends TestCase
         $this->eventBuilder = $this->createMock(EventBuilder::class);
         $this->eventSender = $this->createMock(EventSender::class);
         $this->publisher = $this->createMock(SyncPublisher::class);
+        $this->compositeParents = $this->createMock(CompositeParents::class);
 
         $this->state = $this->runningState();
         $this->runState->method('load')->willReturnCallback(fn () => $this->state);
@@ -97,7 +100,31 @@ class MessageProcessorTest extends TestCase
             $this->createMock(CacheCleaner::class),
             $clock,
             $this->createMock(LoggerInterface::class),
+            $this->compositeParents,
         );
+    }
+
+    /**
+     * Their price follows their parts. One that waits in the queue is sent
+     * after this change anyway, so an import of many parts sends it once.
+     */
+    public function testAChangedPartQueuesItsBundleAndGroupedProducts(): void
+    {
+        $this->eventBuilder->method('buildForLive')->willReturn(['events' => [$this->event('variation-6')], 'failed' => []]);
+        $this->eventBuilder->method('getIds')->willReturn([6]);
+        $this->eventSender->method('send')->willReturn($this->report(SendReport::DELIVERED));
+        $this->compositeParents->expects($this->once())->method('ofChildren')->with([5, 6])->willReturn([5, 30, 31]);
+        $this->runTracker->method('findWaitingLiveProductIds')->willReturn([31]);
+        $queued = [];
+        $this->publisher->method('publishLive')->willReturnCallback(
+            function (string $entity, array $ids) use (&$queued): void {
+                $queued = [...$queued, ...$ids];
+            }
+        );
+
+        $this->processor->process(SyncMessage::live('products', [5], false), 60);
+
+        $this->assertSame([30], $queued);
     }
 
     public static function currentTime(): int
@@ -316,6 +343,17 @@ class MessageProcessorTest extends TestCase
         $this->processor->process(SyncMessage::live('products', [9]), 60);
     }
 
+    public function testMovedVariationsReachTheBuilderAlsoAfterARetry(): void
+    {
+        $message = SyncMessage::live('products', [25], false, true)->withNextAttempt(1);
+        $this->eventBuilder->expects($this->once())->method('buildForMovedVariations')
+            ->with([25])
+            ->willReturn(['events' => [], 'failed' => []]);
+        $this->eventSender->method('send')->willReturn($this->report(SendReport::DELIVERED));
+
+        $this->processor->process(SyncMessage::fromString($message->toString()), 60);
+    }
+
     /**
      * A delete leaves through another queue, so it can overtake a family that
      * was built before it. Whatever became of the sending: a request that timed
@@ -354,6 +392,34 @@ class MessageProcessorTest extends TestCase
             'full sync' => [SyncMessage::chunk('products', self::SESSION, 3, [7]), SendReport::DELIVERED],
             'full sync after a timeout' => [SyncMessage::chunk('products', self::SESSION, 3, [7]), SendReport::FAILED],
         ];
+    }
+
+    /**
+     * An edit made while a chunk is built and sent leaves through the live
+     * queue at once, and the chunk's older copy arrives after it.
+     */
+    public function testWhatChangedDuringAFullSyncChunkIsSentAgain(): void
+    {
+        $this->builderReturns([$this->event('product-7'), $this->event('variation-41')]);
+        $this->eventBuilder->method('getIds')->willReturn([7, 41]);
+        $this->eventBuilder->method('findDeletedProductIds')->willReturn([]);
+        $this->eventSender->method('send')->willReturn($this->report(SendReport::DELIVERED));
+        $this->runTracker->expects($this->once())->method('findIdsSentSince')
+            ->with('products', [7, 41], 0)->willReturn([41]);
+        $this->publisher->expects($this->once())->method('publishLive')->with('products', [41]);
+
+        $this->processor->process($this->chunk(), 60);
+    }
+
+    /** A live message always sends the newest state; asking again would never end. */
+    public function testALiveMessageDoesNotLookForOtherChanges(): void
+    {
+        $this->eventBuilder->method('buildForLive')
+            ->willReturn(['events' => [$this->event('product-7')], 'failed' => []]);
+        $this->eventSender->method('send')->willReturn($this->report(SendReport::DELIVERED));
+        $this->runTracker->expects($this->never())->method('findIdsSentSince');
+
+        $this->processor->process(SyncMessage::live('products', [7]), 60);
     }
 
     public function testAFailedLookForDeletedProductsDoesNotFailTheMessage(): void

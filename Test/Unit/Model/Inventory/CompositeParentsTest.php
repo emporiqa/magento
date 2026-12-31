@@ -24,13 +24,13 @@ class CompositeParentsTest extends TestCase
             ['grouped', ['model' => 'GroupedType']],
         ]);
         $bundle = $this->createMock(AbstractType::class);
-        $bundle->method('getParentIdsByChild')->with(5)->willReturn(['30', '31']);
+        $bundle->method('getParentIdsByChild')->with([5, 6])->willReturn(['30', '31']);
         $grouped = $this->createMock(AbstractType::class);
-        $grouped->method('getParentIdsByChild')->with(5)->willReturn([31, 0, '40']);
+        $grouped->method('getParentIdsByChild')->with([5, 6])->willReturn([31, 0, '40']);
         $pool = $this->createMock(Pool::class);
         $pool->method('get')->willReturnMap([['BundleType', [], $bundle], ['GroupedType', [], $grouped]]);
 
-        $this->assertSame([30, 31, 40], (new CompositeParents($config, $pool))->ofChild(5));
+        $this->assertSame([30, 31, 40], (new CompositeParents($config, $pool))->ofChildren([5, 6]));
     }
 
     public function testATypeThatIsNotInstalledIsSkipped(): void
@@ -50,7 +50,7 @@ class CompositeParentsTest extends TestCase
             return $grouped;
         });
 
-        $this->assertSame([40], (new CompositeParents($config, $pool))->ofChild(5));
+        $this->assertSame([40], (new CompositeParents($config, $pool))->ofChildren([5]));
     }
 
     public function testAFailingTypeModelIsSkipped(): void
@@ -60,6 +60,6 @@ class CompositeParentsTest extends TestCase
         $pool = $this->createMock(Pool::class);
         $pool->method('get')->willThrowException(new \RuntimeException('boom'));
 
-        $this->assertSame([], (new CompositeParents($config, $pool))->ofChild(5));
+        $this->assertSame([], (new CompositeParents($config, $pool))->ofChildren([5]));
     }
 }

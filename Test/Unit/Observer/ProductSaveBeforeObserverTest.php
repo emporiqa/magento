@@ -105,9 +105,10 @@ class ProductSaveBeforeObserverTest extends TestCase
 
         $typeInstance = $this->getMockBuilder(Configurable::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['getUsedProducts'])
+            ->onlyMethods(['getUsedProducts', 'getChildrenIds'])
             ->getMock();
         $typeInstance->method('getUsedProducts')->willReturn([$child1, $child2]);
+        $typeInstance->method('getChildrenIds')->with(42)->willReturn([['101' => '101', '102' => '102']]);
 
         $parent = $this->getMockBuilder(Product::class)
             ->disableOriginalConstructor()
@@ -122,6 +123,7 @@ class ProductSaveBeforeObserverTest extends TestCase
         $this->assertTrue($this->syncRegistry->isFullySynced(42), 'Parent must be marked');
         $this->assertTrue($this->syncRegistry->isFullySynced(101), 'Child 101 must be marked');
         $this->assertTrue($this->syncRegistry->isFullySynced(102), 'Child 102 must be marked');
+        $this->assertSame([101, 102], array_values($this->syncRegistry->takeChildIdsBeforeSave(42)));
     }
 
     public function testStillMarksParentWhenChildrenCannotLoad(): void

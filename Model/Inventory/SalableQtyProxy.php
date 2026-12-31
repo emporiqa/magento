@@ -17,9 +17,13 @@ use Magento\Framework\ObjectManagerInterface;
 class SalableQtyProxy
 {
     private const MSI_CLASS = \Magento\InventorySalesAdminUi\Model\GetSalableQuantityDataBySku::class;
+    private const STOCK_RESOLVER = \Magento\InventorySalesApi\Api\StockResolverInterface::class;
 
     private ?object $subject = null;
     private bool $resolved = false;
+
+    /** @var array<string, int|null> Website code => stock ID */
+    private array $stockIds = [];
 
     public function __construct(
         private ObjectManagerInterface $objectManager,
@@ -33,6 +37,23 @@ class SalableQtyProxy
         }
 
         return $subject->execute($sku);
+    }
+
+    /**
+     * The stock a website sells from, or null when Magento names none.
+     */
+    public function getWebsiteStockId(string $websiteCode): ?int
+    {
+        if (!array_key_exists($websiteCode, $this->stockIds)) {
+            try {
+                $stock = $this->objectManager->get(self::STOCK_RESOLVER)->execute('website', $websiteCode);
+                $this->stockIds[$websiteCode] = (int) $stock->getStockId();
+            } catch (\Throwable $e) {
+                $this->stockIds[$websiteCode] = null;
+            }
+        }
+
+        return $this->stockIds[$websiteCode];
     }
 
     private function getSubject(): ?object

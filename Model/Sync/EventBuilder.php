@@ -9,6 +9,7 @@ use Emporiqa\ChatAssistant\Model\ProductFormatter;
 use Magento\Catalog\Api\ProductRepositoryInterface;
 use Magento\Catalog\Model\Product;
 use Magento\Catalog\Model\Product\Attribute\Source\Status;
+use Magento\Catalog\Model\Product\Visibility;
 use Magento\Catalog\Model\ResourceModel\Product\CollectionFactory as ProductCollectionFactory;
 use Magento\Cms\Api\Data\PageInterface;
 use Magento\Cms\Api\PageRepositoryInterface;
@@ -69,6 +70,21 @@ class EventBuilder
     }
 
     /**
+     * Events for variations taken off a configurable product or added to one.
+     *
+     * Not a parameter of buildForLive(): a shop that updates the module still
+     * has the generated Proxy of the old version, and a changed signature
+     * would stop every bin/magento command, setup:upgrade included.
+     *
+     * @param int[] $ids
+     * @return array{events: array<int, array<string, mixed>>, failed: array<string, string>}
+     */
+    public function buildForMovedVariations(array $ids): array
+    {
+        return $this->buildProductsForLive($ids, false, true);
+    }
+
+    /**
      * The products these events bring to Emporiqa that no longer exist in Magento.
      *
      * @param array<int, array<string, mixed>> $events
@@ -76,15 +92,7 @@ class EventBuilder
      */
     public function findDeletedProductIds(array $events): array
     {
-        $ids = [];
-        foreach ($events as $event) {
-            $number = (string) ($event['data']['identification_number'] ?? '');
-            if ($event['type'] !== 'product.deleted'
-                && preg_match('/^(?:product|variation)-(\d+)$/', $number, $match) === 1
-            ) {
-                $ids[] = (int) $match[1];
-            }
-        }
+        $ids = $this->getIds(array_filter($events, static fn (array $event) => $event['type'] !== 'product.deleted'));
         if (empty($ids)) {
             return [];
         }
@@ -95,6 +103,25 @@ class EventBuilder
         $rows = $resource->getProductsSku($ids);
 
         return array_values(array_diff($ids, array_map('intval', array_column($rows, 'entity_id'))));
+    }
+
+    /**
+     * The Magento IDs of the products, variations or pages these events are about.
+     *
+     * @param array<int, array<string, mixed>> $events
+     * @return int[]
+     */
+    public function getIds(array $events): array
+    {
+        $ids = [];
+        foreach ($events as $event) {
+            $number = (string) ($event['data']['identification_number'] ?? '');
+            if (preg_match('/^(?:product|variation|page)-(\d+)$/', $number, $match) === 1) {
+                $ids[] = (int) $match[1];
+            }
+        }
+
+        return $ids;
     }
 
     /**
@@ -132,7 +159,7 @@ class EventBuilder
      * @param int[] $ids
      * @return array{events: array<int, array<string, mixed>>, failed: array<string, string>}
      */
-    private function buildProductsForLive(array $ids, bool $created): array
+    private function buildProductsForLive(array $ids, bool $created, bool $moved = false): array
     {
         $events = [];
         $failed = [];
@@ -154,7 +181,12 @@ class EventBuilder
             }
 
             try {
-                $parentIds = array_map('intval', (array) $this->configurableType->getParentIdsByChild((int) $id));
+                $parentIds = $this->productFormatter->getParentIds($product);
+                if ($moved) {
+                    // Emporiqa holds it under the number of its former role.
+                    $formerNumber = (empty($parentIds) ? 'variation-' : 'product-') . $id;
+                    $events[] = ['type' => 'product.deleted', 'data' => ['identification_number' => $formerNumber]];
+                }
                 if ($this->coversVariation($product, $parentIds, $ids, $familiesSent)) {
                     continue;
                 }
@@ -239,8 +271,50 @@ class EventBuilder
         }
 
         $events = $this->formatProduct($product, $created);
+        $isShown = !empty($events);
+        if (!$isShown) {
+            $events = $this->productFormatter->formatForDeletion($product);
+        }
+        if ($product->getTypeId() !== Configurable::TYPE_CODE) {
+            return $events;
+        }
 
-        return !empty($events) ? $events : $this->productFormatter->formatForDeletion($product);
+        // Variations that are visible themselves belong to a configurable
+        // product only while it is shown (ProductFormatter::getParentIds()).
+        $childIds = [];
+        /** @var Product $child */
+        foreach ($this->configurableType->getUsedProducts($product) as $child) {
+            $childIds[] = (int) $child->getId();
+            if ((int) $child->getVisibility() === Visibility::VISIBILITY_NOT_VISIBLE) {
+                continue;
+            }
+            if ($isShown) {
+                $events[] = [
+                    'type' => 'product.deleted',
+                    'data' => ['identification_number' => 'product-' . $child->getId()],
+                ];
+            } elseif (empty($this->productFormatter->getParentIds($child))) {
+                array_push($events, ...$this->formatProduct($child, false));
+            }
+        }
+        if ($isShown) {
+            return $events;
+        }
+
+        // The deletes above also removed the variations it shares with other
+        // configurable products: those send them again.
+        $otherParentIds = array_diff($this->configurableType->getParentIdsByChild($childIds), [$id]);
+        foreach (array_unique($otherParentIds) as $otherId) {
+            try {
+                /** @var Product $other */
+                $other = $this->productRepository->getById((int) $otherId, false, null, true);
+                array_push($events, ...$this->formatProduct($other, false));
+            } catch (\Throwable $e) {
+                $this->logFailure('product', (int) $otherId, $e);
+            }
+        }
+
+        return $events;
     }
 
     /**

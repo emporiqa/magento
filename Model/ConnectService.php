@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Emporiqa\ChatAssistant\Model;
 
+use Magento\Config\Model\Config\Reader\Source\Deployed\SettingChecker;
 use Magento\Framework\App\Cache\TypeListInterface;
 use Magento\Framework\App\Config\ReinitableConfigInterface;
 use Magento\Framework\App\Config\ScopeConfigInterface;
@@ -84,7 +85,26 @@ class ConnectService
         private ReinitableConfigInterface $reinitableConfig,
         private EncryptorInterface $encryptor,
         private FlagManager $flagManager,
+        // Wired in di.xml; without it a locked Store ID or secret is not noticed.
+        private ?SettingChecker $settingChecker = null,
     ) {}
+
+    /**
+     * Whether app/etc/config.php, app/etc/env.php or an environment variable
+     * fixes the Store ID or the secret (`app:config:dump` writes them there).
+     * What a new connection saves would then be ignored, while Emporiqa
+     * already expects the new secret.
+     */
+    public function areCredentialsLocked(): bool
+    {
+        foreach ([self::XML_PATH_STORE_ID, self::XML_PATH_WEBHOOK_SECRET] as $path) {
+            if ($this->settingChecker?->isReadOnly($path, ScopeConfigInterface::SCOPE_TYPE_DEFAULT)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /**
      * Mint state + verifier, persist the nonce, return the params for

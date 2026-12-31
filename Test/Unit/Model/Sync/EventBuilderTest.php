@@ -43,6 +43,9 @@ class EventBuilderTest extends TestCase
         $this->productRepository = $this->createMock(ProductRepositoryInterface::class);
         $this->productFormatter = $this->createMock(ProductFormatter::class);
         $this->configurableType = $this->createMock(Configurable::class);
+        $this->productFormatter->method('getParentIds')->willReturnCallback(
+            fn (Product $product) => $this->configurableType->getParentIdsByChild((int) $product->getId()) ?? []
+        );
         $this->pageRepository = $this->createMock(PageRepositoryInterface::class);
         $this->pageFormatter = $this->createMock(PageFormatter::class);
         $this->runTracker = $this->createMock(RunTracker::class);
@@ -223,6 +226,150 @@ class EventBuilderTest extends TestCase
         $this->productFormatter->expects($this->once())->method('format')->willReturn($this->family(27, [25, 26]));
 
         $this->builder->buildForLive('products', [25, 26], false);
+    }
+
+    /**
+     * Taken off its configurable product, a variation that is visible on its
+     * own becomes a product. Emporiqa still holds it as a variation too.
+     */
+    public function testAVariationTakenOffAndVisibleOnItsOwnIsSentAsProductAndDeletedAsVariation(): void
+    {
+        $this->productRepository->method('getById')->willReturn($this->product(25, Status::STATUS_ENABLED));
+        $this->configurableType->method('getParentIdsByChild')->willReturn([]);
+        $this->productFormatter->method('format')
+            ->willReturn([['type' => 'product.updated', 'data' => ['identification_number' => 'product-25']]]);
+        $sent = fn (array $built) => array_map(
+            fn (array $e) => $e['type'] . ' ' . $e['data']['identification_number'],
+            $built['events']
+        );
+
+        $this->assertSame(
+            ['product.deleted variation-25', 'product.updated product-25'],
+            $sent($this->builder->buildForMovedVariations([25]))
+        );
+        $this->assertSame(
+            ['product.updated product-25'],
+            $sent($this->builder->buildForLive('products', [25], false)),
+            'An ordinary product change stays as it was'
+        );
+    }
+
+    /**
+     * Added to a configurable product, or added back before the message was
+     * read: its own product entry goes, the variation stays.
+     */
+    public function testAProductAddedToAConfigurableIsDeletedAsProductOnly(): void
+    {
+        $this->productRepository->method('getById')->willReturn($this->product(25, Status::STATUS_ENABLED));
+        $this->configurableType->method('getParentIdsByChild')->willReturn([27]);
+        $this->runTracker->method('findWaitingLiveProductIds')->willReturn([27]);
+
+        $built = $this->builder->buildForMovedVariations([25]);
+
+        $this->assertSame(
+            [['type' => 'product.deleted', 'data' => ['identification_number' => 'product-25']]],
+            $built['events'],
+            'The waiting parent sends the family'
+        );
+    }
+
+    /**
+     * Added to a configurable product that is not shown yet, a product stays
+     * what it is: the shop goes on selling it on its own page.
+     */
+    public function testAProductAddedToAHiddenConfigurableStaysInTheChat(): void
+    {
+        $product = $this->product(25, Status::STATUS_ENABLED);
+        $this->productRepository->method('getById')->willReturn($product);
+        // ProductFormatter::getParentIds() leaves the hidden configurable out.
+        $this->configurableType->method('getParentIdsByChild')->willReturn([]);
+        $this->productFormatter->method('format')
+            ->willReturn([['type' => 'product.updated', 'data' => ['identification_number' => 'product-25']]]);
+
+        $this->assertSame(
+            ['product.deleted variation-25', 'product.updated product-25'],
+            $this->sent($this->builder->buildForMovedVariations([25]))
+        );
+    }
+
+    /**
+     * Only the configurable product is saved when it is enabled or disabled.
+     * Its variation 26 is visible itself: the family takes it in, or gives it
+     * its own entry back. 25 is hidden, 28 is shown by another product.
+     */
+    public function testAConfigurableTakesInAndGivesBackItsVisibleVariations(): void
+    {
+        $configurable = $this->product(27, Status::STATUS_ENABLED, 4, Configurable::TYPE_CODE);
+        $visible = $this->product(26, Status::STATUS_ENABLED, 4);
+        $this->productRepository->method('getById')->willReturn($configurable);
+        $this->configurableType->method('getParentIdsByChild')->willReturnMap(
+            [[27, []], [26, []], [28, [30]], [[25, 26, 28], [27, 27, 27]]]
+        );
+        $this->configurableType->method('getUsedProducts')->willReturn([
+            $this->product(25, Status::STATUS_ENABLED, 1),
+            $visible,
+            $this->product(28, Status::STATUS_ENABLED, 4),
+        ]);
+        $isShown = true;
+        $this->productFormatter->method('format')->willReturnCallback(
+            function (Product $product) use (&$isShown, $visible): array {
+                if ($product === $visible) {
+                    return [['type' => 'product.updated', 'data' => ['identification_number' => 'product-26']]];
+                }
+                return $isShown ? $this->family(27, [25, 26, 28]) : [];
+            }
+        );
+        $this->productFormatter->method('formatForDeletion')
+            ->willReturn([['type' => 'product.deleted', 'data' => ['identification_number' => 'product-27']]]);
+
+        $this->assertSame(
+            [
+                'product.updated product-27',
+                'product.updated variation-25',
+                'product.updated variation-26',
+                'product.updated variation-28',
+                'product.deleted product-26',
+                'product.deleted product-28',
+            ],
+            $this->sent($this->builder->buildForLive('products', [27], false))
+        );
+
+        $isShown = false;
+        $this->assertSame(
+            ['product.deleted product-27', 'product.updated product-26'],
+            $this->sent($this->builder->buildForLive('products', [27], false))
+        );
+    }
+
+    /**
+     * Disabling 27 deletes its variations; 31 still sells two of them. It goes
+     * out once, after the deletes, and the broken 32 doesn't hold them back.
+     */
+    public function testADisabledConfigurableLeavesSharedVariationsToTheOtherOne(): void
+    {
+        $products = [];
+        foreach ([27, 31, 32] as $id) {
+            $products[$id] = $this->product($id, Status::STATUS_ENABLED, 4, Configurable::TYPE_CODE);
+        }
+        $this->productRepository->method('getById')->willReturnCallback(fn (int $id) => $products[$id]);
+        $this->configurableType->method('getUsedProducts')->willReturn(
+            array_map(fn (int $id) => $this->product($id, Status::STATUS_ENABLED, 1), [24, 25, 26])
+        );
+        // One lookup for the product itself, one for all its variations.
+        $this->configurableType->expects($this->exactly(2))->method('getParentIdsByChild')
+            ->willReturnMap([[27, []], [[24, 25, 26], ['27', '32', '31', '27', '31', '27']]]);
+        $this->productFormatter->method('format')->willReturnCallback(fn (Product $product) => match ($product->getId()) {
+            27 => [],
+            31 => $this->family(31, [25, 26]),
+            32 => throw new \RuntimeException('broken'),
+        });
+        $deleted = $this->family(27, [24, 25, 26], 'product.deleted');
+        $this->productFormatter->method('formatForDeletion')->willReturn($deleted);
+
+        $built = $this->builder->buildForLive('products', [27], false);
+
+        $this->assertSame([...$deleted, ...$this->family(31, [25, 26])], $built['events']);
+        $this->assertSame([], $built['failed']);
     }
 
     /** Only a disabled variation's own message sends its delete, so it is never skipped. */
@@ -420,11 +567,22 @@ class EventBuilderTest extends TestCase
         return $events;
     }
 
-    private function product(int $id, int $status): Product&MockObject
+    /** @return string[] */
+    private function sent(array $built): array
+    {
+        return array_map(
+            fn (array $event) => $event['type'] . ' ' . $event['data']['identification_number'],
+            $built['events']
+        );
+    }
+
+    private function product(int $id, int $status, int $visibility = 4, string $type = 'simple'): Product&MockObject
     {
         $product = $this->createMock(Product::class);
         $product->method('getId')->willReturn($id);
         $product->method('getStatus')->willReturn($status);
+        $product->method('getVisibility')->willReturn($visibility);
+        $product->method('getTypeId')->willReturn($type);
 
         return $product;
     }

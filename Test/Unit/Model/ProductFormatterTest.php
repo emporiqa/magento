@@ -11,15 +11,18 @@ use Magento\Backend\App\Area\FrontNameResolver;
 use Magento\Catalog\Model\Product\Url as ProductUrl;
 use Magento\Catalog\Api\ProductRepositoryInterface;
 use Magento\Catalog\Helper\Data as TaxHelper;
+use Magento\Catalog\Model\Category;
 use Magento\Catalog\Model\Product;
 use Magento\Catalog\Model\Product\Attribute\Source\Status;
 use Magento\Catalog\Model\ResourceModel\Attribute as AttributeResource;
+use Magento\Catalog\Model\ResourceModel\Category\Collection as CategoryCollection;
 use Magento\Catalog\Model\ResourceModel\Category\CollectionFactory;
 use Magento\Catalog\Model\ResourceModel\Eav\Attribute;
 use Magento\Catalog\Model\ResourceModel\Product as ProductResource;
 use Magento\CatalogInventory\Api\StockRegistryInterface;
 use Magento\CatalogInventory\Api\Data\StockItemInterface;
 use Magento\ConfigurableProduct\Model\Product\Type\Configurable;
+use Magento\ConfigurableProduct\Pricing\Price\LowestPriceOptionsProviderInterface;
 use Emporiqa\ChatAssistant\Model\Inventory\SalableQtyProxy;
 use Magento\Directory\Model\Currency;
 use Magento\Eav\Model\Entity\Attribute\Frontend\Datetime as DatetimeFrontend;
@@ -85,6 +88,7 @@ class ProductFormatterTest extends TestCase
         $store->method('getAvailableCurrencyCodes')->willReturn(['USD']);
         $store->method('getBaseCurrency')->willReturn($baseCurrency);
         $store->method('getWebsiteId')->willReturn('1');
+        $store->method('getRootCategoryId')->willReturn('2');
         $store->method('getId')->willReturnCallback(fn () => $this->currentStoreId);
         $store->method('getBaseUrl')->willReturnCallback(
             fn ($type = 'link') => $type === 'media' ? 'https://shop.test/b2b/media/' : 'https://shop.test/b2b/'
@@ -185,6 +189,55 @@ class ProductFormatterTest extends TestCase
         // categories is now {lang: [paths]} — single language wraps in language key
         $this->assertArrayHasKey('en-us', $categories);
         $this->assertIsArray($categories['en-us']);
+    }
+
+    /**
+     * Names no visitor of the store view can see must not reach the chat:
+     * switched off, or in another website's tree. The rest is unchanged.
+     */
+    public function testOnlyActiveCategoriesUnderTheStoresRootAreSent(): void
+    {
+        $tree = [
+            2 => ['Default Category', '1/2', 1],
+            3 => ['Men', '1/2/3', 1],
+            4 => ['Tops', '1/2/3/4', 1],
+            5 => ['Clearance March (internal)', '1/2/3/5', 0],
+            6 => ['Shoes', '1/2/3/5/6', 1],
+            7 => ['Wholesale root', '1/7', 1],
+            8 => ['Wholesale', '1/7/8', 1],
+        ];
+        $this->categoryCollectionFactory->method('create')->willReturnCallback(function () use ($tree) {
+            $wanted = [];
+            $collection = $this->createMock(CategoryCollection::class);
+            $collection->method('addFieldToFilter')->willReturnCallback(
+                function ($field, $condition) use ($collection, &$wanted) {
+                    $wanted = $condition['in'];
+                    return $collection;
+                }
+            );
+            $collection->method('getIterator')->willReturnCallback(function () use ($tree, &$wanted) {
+                $rows = [];
+                foreach (array_intersect_key($tree, array_flip($wanted)) as $id => [$name, $path, $active]) {
+                    $category = $this->createMock(Category::class);
+                    $category->method('getId')->willReturn($id);
+                    $category->method('getName')->willReturn($name);
+                    $category->method('getPath')->willReturn($path);
+                    $category->method('getIsActive')->willReturn($active);
+                    $rows[] = $category;
+                }
+                return new \ArrayIterator($rows);
+            });
+            return $collection;
+        });
+        $product = $this->createSimpleProduct(42, 'Test', 'SKU-42', 10.0, 10.0, categoryIds: [2, 3, 4, 5, 6, 8]);
+        $this->productRepository->method('getById')->willReturn($product);
+
+        $events = $this->formatter->format($product);
+
+        $this->assertSame(
+            ['Men', 'Men > Tops', 'Men > Shoes'],
+            $events[0]['data']['categories']['']['en-us']
+        );
     }
 
     public function testCategoriesTranslatableMultiLanguage(): void
@@ -406,6 +459,7 @@ class ProductFormatterTest extends TestCase
             $this->taxHelper,
             $this->configurableType,
             storefrontUrl: $this->storefrontUrl,
+            lowestPriceOptions: $this->lowestPriceOptions(),
         );
 
         // Configurable parent whose getFinalPrice returns the display-currency
@@ -518,23 +572,184 @@ class ProductFormatterTest extends TestCase
         $this->assertEquals('out_of_stock', $events[0]['data']['availability_statuses']['']);
     }
 
-    public function testManagedStockAvailabilityIgnoresStaleInStockFlagWhenRestocked(): void
+    /**
+     * Magento sells nothing that a merchant set to "Out of Stock", however
+     * many there are.
+     */
+    public function testAProductSetToOutOfStockByHandIsOutOfStock(): void
     {
-        // Managed stock, restocked (qty 5), but is_in_stock still reads false
-        // (lags the quantity). Availability must follow the quantity (available).
-        $product = $this->createSimpleProduct(44, 'Restocked', 'SKU-44', 10.0, 10.0);
+        $product = $this->createSimpleProduct(44, 'Held back', 'SKU-44', 10.0, 10.0);
         $this->productRepository->method('getById')->willReturn($product);
 
         $stockItem = $this->createMock(StockItemInterface::class);
-        $stockItem->method('getIsInStock')->willReturn(false); // stale
+        $stockItem->method('getIsInStock')->willReturn(false);
         $stockItem->method('getManageStock')->willReturn(true);
         $stockItem->method('getQty')->willReturn(5);
-        $stockItem->method('getBackorders')->willReturn(0);
+        $stockItem->method('getBackorders')->willReturn(1);
         $this->stockRegistry->method('getStockItem')->willReturn($stockItem);
 
-        $events = $this->formatter->format($product);
+        $full = $this->formatter->format($product)[0]['data'];
+        $light = $this->formatter->formatAvailability($product)[0]['data'];
 
-        $this->assertEquals('available', $events[0]['data']['availability_statuses']['']);
+        $this->assertSame(['' => 'out_of_stock'], $full['availability_statuses']);
+        $this->assertSame(['' => 'out_of_stock'], $light['availability_statuses']);
+    }
+
+    /**
+     * Two websites with a stock each: neither may show the other's quantity.
+     * "outlet" is assigned to a stock that this product is not in.
+     */
+    public function testEachWebsiteGetsTheQuantityOfItsOwnStock(): void
+    {
+        $this->config = $this->createMock(Config::class);
+        $this->config->method('getEnabledStoreViewIds')->willReturn([1, 2, 3, 4]);
+        $this->config->method('getLanguageCode')->willReturn('en-us');
+        $this->config->method('getChannel')->willReturnCallback(
+            fn (int $id) => [1 => 'base', 2 => 'eu', 3 => 'outlet', 4 => 'unassigned'][$id]
+        );
+        $stocks = $this->createMock(SalableQtyProxy::class);
+        $stocks->method('execute')->willReturn([
+            ['stock_id' => 1, 'qty' => 3, 'manage_stock' => true],
+            ['stock_id' => 2, 'qty' => 0, 'manage_stock' => true],
+        ]);
+        $stocks->method('getWebsiteStockId')->willReturnCallback(
+            fn (string $website) => ['base' => 1, 'eu' => 2, 'outlet' => 9, 'unassigned' => null][$website]
+        );
+        // Backorders are allowed: they may not make a product orderable where it has no stock at all.
+        $stockItem = $this->createMock(StockItemInterface::class);
+        $stockItem->method('getManageStock')->willReturn(true);
+        $stockItem->method('getBackorders')->willReturn(1);
+        $this->stockRegistry->method('getStockItem')->willReturn($stockItem);
+        $product = $this->createSimpleProduct(42, 'Jacket', 'SKU-42', 10.0, 10.0);
+        $this->productRepository->method('getById')->willReturn($product);
+        $formatter = new ProductFormatter(
+            $this->config, $this->storeManager, $this->stockRegistry, $this->emulation,
+            $this->categoryCollectionFactory, $this->logger, $this->productRepository, $this->taxHelper,
+            $this->configurableType, $stocks, storefrontUrl: $this->storefrontUrl,
+        );
+
+        $statuses = ['base' => 'available', 'eu' => 'backorder', 'outlet' => 'out_of_stock', 'unassigned' => 'available'];
+        $quantities = ['base' => 3, 'eu' => 0, 'outlet' => 0, 'unassigned' => 3];
+        foreach ([$formatter->format($product), $formatter->formatAvailability($product)] as $events) {
+            $this->assertSame($statuses, $events[0]['data']['availability_statuses']);
+            $this->assertSame($quantities, $events[0]['data']['stock_quantities']);
+        }
+    }
+
+    /**
+     * @dataProvider descriptionPairs
+     */
+    public function testTheShortDescriptionComesFirstAndNeverTwice(string $short, string $long, string $expected): void
+    {
+        $product = $this->createSimpleProduct(42, 'Jacket', 'SKU-42', 10.0, 10.0,
+            description: $long, shortDescription: $short);
+        $this->productRepository->method('getById')->willReturn($product);
+        $this->stubUnmanagedStock();
+
+        $sent = $this->formatterWith()->format($product)[0]['data']['descriptions']['']['en-us'];
+
+        $this->assertSame($expected, $sent);
+    }
+
+    public static function descriptionPairs(): array
+    {
+        return [
+            'both' => ['<p>Warm.</p>', '<p>Made of wool.</p>', "<p>Warm.</p>\n<p>Made of wool.</p>"],
+            'only the short one' => ['<p>Warm.</p>', '', '<p>Warm.</p>'],
+            'only the long one' => ['', '<p>Made of wool.</p>', '<p>Made of wool.</p>'],
+            'the same text' => ['Warm &amp; dry.', "<p>Warm\n & <b>dry</b>.</p>", "<p>Warm\n & <b>dry</b>.</p>"],
+            'the start of the long one' => ['<p>Warm.</p>', '<p>Warm. Made of wool.</p>', '<p>Warm. Made of wool.</p>'],
+        ];
+    }
+
+    public function testAShortDescriptionThatCannotBeRenderedLeavesTheRest(): void
+    {
+        $outputHelper = $this->createMock(\Magento\Catalog\Helper\Output::class);
+        $outputHelper->method('productAttribute')->willReturnCallback(
+            fn ($product, $html, $code) => $code === 'short_description'
+                ? 'Error filtering template: no such file'
+                : (string) $html
+        );
+        $appState = $this->createMock(State::class);
+        $appState->method('getAreaCode')->willReturn(Area::AREA_FRONTEND);
+        $product = $this->createSimpleProduct(42, 'Jacket', 'SKU-42', 10.0, 10.0, shortDescription: '{{widget}}');
+        $this->productRepository->method('getById')->willReturn($product);
+        $this->stubUnmanagedStock();
+        $this->logger->expects($this->once())->method('warning');
+
+        $events = $this->formatterWith($outputHelper, $appState)->format($product);
+
+        $this->assertSame('<p>A test product</p>', $events[0]['data']['descriptions']['']['en-us']);
+    }
+
+    /**
+     * A block in a text can need the product page around it. Up to Magento
+     * 2.4.6 emulateAreaCode() also lets go of its area after an \Exception only.
+     *
+     * @testWith ["short_description", "<p>Wool.</p>"]
+     *           ["description", "<p>Warm.</p>"]
+     */
+    public function testATextThatBreaksCostsOnlyTheText(string $broken, string $sent): void
+    {
+        $outputHelper = $this->createMock(\Magento\Catalog\Helper\Output::class);
+        $outputHelper->method('productAttribute')->willReturnCallback(
+            fn ($product, $html, $code) => $code === $broken
+                ? throw new \Error('Call to a member function getId() on null')
+                : (string) $html
+        );
+        $area = Area::AREA_CRONTAB;
+        $appState = $this->createMock(State::class);
+        $appState->method('getAreaCode')->willReturnCallback(function () use (&$area): string {
+            return $area;
+        });
+        $appState->method('emulateAreaCode')->willReturnCallback(
+            function (string $emulated, callable $callback) use (&$area): string {
+                [$before, $area] = [$area, $emulated];
+                try {
+                    $result = $callback();
+                } catch (\Exception $e) {
+                    $area = $before;
+                    throw $e;
+                }
+                $area = $before;
+                return $result;
+            }
+        );
+        $product = $this->createSimpleProduct(42, 'Jacket', 'SKU-42', 10.0, 10.0,
+            description: '<p>Wool.</p>', shortDescription: '<p>Warm.</p>');
+        $this->productRepository->method('getById')->willReturn($product);
+        $this->stubUnmanagedStock();
+        $this->logger->expects($this->once())->method('warning');
+        $this->logger->expects($this->never())->method('error');
+
+        $data = $this->formatterWith($outputHelper, $appState)->format($product)[0]['data'];
+
+        $this->assertSame($sent, $data['descriptions']['']['en-us']);
+        $this->assertSame(10.0, $data['prices'][''][0]['current_price']);
+        $this->assertSame('available', $data['availability_statuses']['']);
+        $this->assertNotEmpty($data['links']['']);
+        $this->assertSame(Area::AREA_CRONTAB, $area);
+    }
+
+    /** Deleted between reading the list and formatting: its delete is sent on its own. */
+    public function testAProductDeletedMeanwhileIsLeftOutWithoutAnError(): void
+    {
+        $product = $this->createSimpleProduct(42, 'Gone', 'SKU-42', 10.0, 10.0);
+        $this->productRepository->method('getById')->willThrowException(
+            new \Magento\Framework\Exception\NoSuchEntityException()
+        );
+        $this->logger->expects($this->never())->method('error');
+
+        $this->assertSame([], $this->formatter->format($product));
+        $this->assertSame(0, $this->formatter->getFormatErrorCount());
+    }
+
+    public function testAVariationDeletedMeanwhileIsLeftOutWithoutAnError(): void
+    {
+        $this->logger->expects($this->never())->method('error');
+
+        $this->assertSame(['product-42', 'variation-102'], array_keys($this->formatTwoChildConfigurable(deletedId: 101)));
+        $this->assertSame(0, $this->formatter->getFormatErrorCount());
     }
 
     public function testMsiZeroSalableQtyUnmanagedStockIsAvailableWithNullQuantity(): void
@@ -726,6 +941,302 @@ class ProductFormatterTest extends TestCase
     }
 
     /**
+     * The parent's entry equals the one of a plain product with the same
+     * catalog prices, whether they include tax or not.
+     *
+     * @dataProvider catalogAndDisplayTax
+     */
+    public function testConfigurablePriceKeepsTheCatalogsTaxBasis(bool $catalogInclTax, int $display, array $expected): void
+    {
+        $formatter = $this->formatterWithTaxConfig($catalogInclTax, $display, 0.2);
+        $parent = $this->createConfigurableProductForPriceTest(557, 'SKU-557', 0.0, $this->catalogPrices(120.0, 150.0, $catalogInclTax));
+        $simple = $this->createSimpleProduct(42, 'Simple', 'SKU-42', 150.0, 120.0);
+
+        $entry = $formatter->buildCustomerPriceEntry($parent, 1, 'USD', new \Emporiqa\ChatAssistant\Model\PriceAudience());
+
+        $this->assertSame(['currency' => 'USD'] + $expected, $entry);
+        $this->assertSame(
+            $entry,
+            $formatter->buildCustomerPriceEntry($simple, 1, 'USD', new \Emporiqa\ChatAssistant\Model\PriceAudience())
+        );
+    }
+
+    public static function catalogAndDisplayTax(): array
+    {
+        $entry = fn (float $current, float $regular, float $incl, float $excl) => [
+            'current_price' => $current, 'regular_price' => $regular, 'price_incl_tax' => $incl, 'price_excl_tax' => $excl,
+        ];
+
+        return [
+            'with tax, shown without' => [true, 1, $entry(100.0, 125.0, 120.0, 100.0)],
+            'with tax, shown with' => [true, 2, $entry(120.0, 150.0, 120.0, 100.0)],
+            'with tax, shown both' => [true, 3, $entry(120.0, 150.0, 120.0, 100.0)],
+            'without tax, shown without' => [false, 1, $entry(120.0, 150.0, 144.0, 120.0)],
+            'without tax, shown with' => [false, 2, $entry(144.0, 180.0, 144.0, 120.0)],
+            'without tax, shown both' => [false, 3, $entry(144.0, 180.0, 144.0, 120.0)],
+        ];
+    }
+
+    /**
+     * Shown in a second currency, the final price comes rounded in that
+     * currency and the regular price in base currency: no conversion is done
+     * twice, and the rounding is not taken for a reduction.
+     */
+    public function testConfigurablePriceIncludingTaxInASecondCurrency(): void
+    {
+        $formatter = $this->formatterWithTaxConfig(true, 2, 0.2, ['USD' => 1.0, 'EUR' => 0.4], 'EUR');
+        $prices = function (float $final, float $regular) use ($formatter): array {
+            $product = $this->createConfigurableProductForPriceTest(557, 'SKU-557', 0.0, $this->catalogPrices($final, $regular, true));
+
+            return array_map(
+                fn (string $currency) => array_diff_key(
+                    $formatter->buildCustomerPriceEntry($product, 1, $currency, new \Emporiqa\ChatAssistant\Model\PriceAudience()),
+                    ['price_incl_tax' => 0, 'price_excl_tax' => 0]
+                ),
+                ['USD', 'EUR']
+            );
+        };
+
+        // 19.99 USD is 7.996 EUR, shown as 8.00; 19.96 is 7.984, shown as 7.98.
+        $this->assertSame([
+            ['currency' => 'USD', 'current_price' => 19.99],
+            ['currency' => 'EUR', 'current_price' => 8.0],
+        ], $prices(8.0, 19.99));
+        $this->assertSame([
+            ['currency' => 'USD', 'current_price' => 19.96],
+            ['currency' => 'EUR', 'current_price' => 7.98],
+        ], $prices(7.98, 19.96));
+        $this->assertSame([
+            ['currency' => 'USD', 'current_price' => 20.0, 'regular_price' => 25.0],
+            ['currency' => 'EUR', 'current_price' => 8.0, 'regular_price' => 10.0],
+        ], $prices(8.0, 25.0));
+    }
+
+    /**
+     * A signed-in customer taxed at 10% instead of the store's 20%: a catalog
+     * price of 120 with tax is 110 for them, worked out once.
+     */
+    public function testConfigurablePriceIncludingTaxForACustomerWithAnotherRate(): void
+    {
+        $taxHelper = $this->createMock(TaxHelper::class);
+        $taxHelper->method('getTaxPrice')->willReturnCallback(
+            fn ($product, $price, $inclTax, $shipping, $billing, $taxClass) =>
+                round($price / 1.2 * ($inclTax ? ($taxClass === 7 ? 1.1 : 1.2) : 1), 2)
+        );
+        $formatter = $this->formatterWithTaxConfig(true, 2, 0.2, taxHelper: $taxHelper);
+        $product = $this->createConfigurableProductForPriceTest(557, 'SKU-557', 0.0, $this->catalogPrices(120.0, 120.0, true, 0.1));
+
+        $this->assertSame(
+            ['currency' => 'USD', 'current_price' => 110.0, 'price_incl_tax' => 110.0, 'price_excl_tax' => 100.0],
+            $formatter->buildCustomerPriceEntry($product, 1, 'USD', new \Emporiqa\ChatAssistant\Model\PriceAudience(4, 7))
+        );
+    }
+
+    /**
+     * With fixed product taxes on, Magento 2.4.9 takes the tax off the
+     * configurable's own final price (100 of 120) but not off its regular
+     * one: the chat must not call that a reduction. Its variations' final
+     * prices stay as the catalog has them.
+     */
+    public function testConfigurablePriceIncludingTaxIsNoReductionWithFixedProductTaxesOn(): void
+    {
+        $formatter = $this->formatterWithTaxConfig(true, 2, 0.2);
+        $prices = $this->catalogPrices(120.0, 120.0, true, parentFinal: 100.0);
+
+        $this->assertSame(
+            ['currency' => 'USD', 'current_price' => 120.0, 'price_incl_tax' => 120.0, 'price_excl_tax' => 100.0],
+            $formatter->buildCustomerPriceEntry(
+                $this->createConfigurableProductForPriceTest(557, 'SKU-557', 0.0, $prices),
+                1,
+                'USD',
+                new \Emporiqa\ChatAssistant\Model\PriceAudience()
+            )
+        );
+    }
+
+    /**
+     * With fixed product taxes switched on, even without any amount, Magento
+     * 2.4.8 returns a configurable's own final price with the tax in it (120
+     * of 100). Taken for a price without tax it went out as 144, though its
+     * sizes and the cart cost 120.
+     */
+    public function testConfigurablePriceExcludingTaxIsNotTaxedTwiceWithFixedProductTaxesOn(): void
+    {
+        $formatter = $this->formatterWithTaxConfig(false, 2, 0.2);
+        $prices = $this->catalogPrices(100.0, 100.0, false, parentFinal: 120.0);
+
+        $this->assertSame(
+            ['currency' => 'USD', 'current_price' => 120.0, 'price_incl_tax' => 120.0, 'price_excl_tax' => 100.0],
+            $formatter->buildCustomerPriceEntry(
+                $this->createConfigurableProductForPriceTest(557, 'SKU-557', 0.0, $prices),
+                1,
+                'USD',
+                new \Emporiqa\ChatAssistant\Model\PriceAudience()
+            )
+        );
+    }
+
+    /**
+     * Magento adds a fixed product tax to the regular price and takes it off
+     * again, which can leave it a trace above the final price. At half a cent
+     * in a second currency that must not become "was 5.03, now 5.02".
+     */
+    public function testTheTraceOfAFixedProductTaxIsNoReductionInASecondCurrency(): void
+    {
+        $formatter = $this->formatterWithTaxConfig(false, 1, 0.0, ['USD' => 1.0, 'EUR' => 0.5]);
+        $prices = $this->catalogPrices(10.0499999999, 10.05, false, 0.0);
+
+        $this->assertArrayNotHasKey('regular_price', $formatter->buildCustomerPriceEntry(
+            $this->createConfigurableProductForPriceTest(557, 'SKU-557', 0.0, $prices),
+            1,
+            'EUR',
+            new \Emporiqa\ChatAssistant\Model\PriceAudience()
+        ));
+    }
+
+    /** @var float[] Final prices of the variations Magento prices the configurable by */
+    private array $variationPrices = [];
+
+    private function lowestPriceOptions(): LowestPriceOptionsProviderInterface&MockObject
+    {
+        $options = $this->createMock(LowestPriceOptionsProviderInterface::class);
+        $options->method('getProducts')->willReturnCallback(fn () => array_map(function (float $value) {
+            $price = $this->createMock(\Magento\Framework\Pricing\Price\PriceInterface::class);
+            $price->method('getValue')->willReturn($value);
+            $priceInfo = $this->createMock(\Magento\Framework\Pricing\PriceInfo\Base::class);
+            $priceInfo->method('getPrice')->with('final_price')->willReturn($price);
+            $variation = $this->createMock(Product::class);
+            $variation->method('getPriceInfo')->willReturn($priceInfo);
+
+            return $variation;
+        }, $this->variationPrices));
+
+        return $options;
+    }
+
+    /**
+     * Price info of a configurable as Magento builds it: plain values, and
+     * amounts by its own calculator and tax adjustment, for a visitor taxed
+     * at $rate in a store whose own rate is 20%. $final is the final price of
+     * its cheapest variation, $parentFinal its own when that differs.
+     */
+    private function catalogPrices(float $final, float $regular, bool $inclTax, float $rate = 0.2, ?float $parentFinal = null): \Magento\Framework\Pricing\PriceInfo\Base&MockObject
+    {
+        $this->variationPrices = [$final + 20, $final];
+        $tax = $this->createMock(\Magento\Tax\Helper\Data::class);
+        $tax->method('priceIncludesTax')->willReturn($inclTax);
+        $tax->method('displayPriceIncludingTax')->willReturn(true);
+        $catalogHelper = $this->createMock(TaxHelper::class);
+        $catalogHelper->method('getTaxPrice')->willReturnCallback(
+            fn ($product, $price, $withTax) => $price / ($inclTax ? 1.2 : 1) * ($withTax ? 1 + $rate : 1)
+        );
+        $priceInfo = $this->createMock(\Magento\Framework\Pricing\PriceInfo\Base::class);
+        $priceInfo->method('getAdjustments')->willReturn(['tax' => new \Magento\Tax\Pricing\Adjustment($tax, $catalogHelper, 20)]);
+        $saleable = $this->createMock(Product::class);
+        $saleable->method('getPriceInfo')->willReturn($priceInfo);
+        $amountFactory = $this->createMock(\Magento\Framework\Pricing\Amount\AmountFactory::class);
+        $amountFactory->method('create')->willReturnCallback(
+            fn ($amount, $adjustments) => new \Magento\Framework\Pricing\Amount\Base($amount, $adjustments)
+        );
+        $calculator = new \Magento\Framework\Pricing\Adjustment\Calculator($amountFactory);
+
+        $price = function (float $value) use ($calculator, $saleable) {
+            $price = $this->createMock(\Magento\Framework\Pricing\Price\PriceInterface::class);
+            $price->method('getValue')->willReturn($value);
+            $price->method('getAmount')->willReturn($calculator->getAmount($value, $saleable));
+
+            return $price;
+        };
+        $priceInfo->method('getPrice')->willReturnMap([['final_price', $price($parentFinal ?? $final)], ['regular_price', $price($regular)]]);
+
+        return $priceInfo;
+    }
+
+    /**
+     * By schedule, a new configurable has no price in Magento's index yet
+     * (its framework price is 0): it takes the whole price of its cheapest
+     * variation on sale, without that variation's own quantity breaks.
+     */
+    public function testNewConfigurableTakesThePriceOfItsCheapestVariationOnSale(): void
+    {
+        [$parent, $first, $second] = $this->pricesOfConfigurable(
+            $this->formatterWithTaxConfig(false, 2, 0.2),
+            0.0,
+            [[90.0, 90.0, 5], [100.0, 80.0, 5, [$this->createTierPriceStub(32000, 10, 70.0, 0)]], [10.0, 10.0, 0]],
+        );
+
+        $this->assertSame([[
+            'currency' => 'USD',
+            'current_price' => 96.0,
+            'regular_price' => 120.0,
+            'price_incl_tax' => 96.0,
+            'price_excl_tax' => 80.0,
+        ]], $parent);
+        $this->assertArrayHasKey('tier_prices', $second[0]);
+        $this->assertSame(108.0, $first[0]['current_price']);
+    }
+
+    public function testNewConfigurableIsPricedInEveryCurrencyAndWithoutTaxWhenTheShopShowsNone(): void
+    {
+        [$parent] = $this->pricesOfConfigurable(
+            $this->formatterWithTaxConfig(false, 1, 0.2, ['USD' => 1.0, 'EUR' => 0.5]),
+            0.0,
+            [[90.0, 90.0, 5], [80.0, 80.0, 5]],
+        );
+
+        $this->assertSame(['USD' => 80.0, 'EUR' => 40.0], array_column($parent, 'current_price', 'currency'));
+        $this->assertSame(['USD' => 96.0, 'EUR' => 48.0], array_column($parent, 'price_incl_tax', 'currency'));
+    }
+
+    /**
+     * A price Magento gives stays, also above a variation's: a size chosen by
+     * its quantity break or taxed in another class is no error. No price
+     * stays none when nothing is on sale, or a size on sale has none.
+     *
+     * @dataProvider configurablePricesLeftAlone
+     */
+    public function testConfigurablePriceOfMagentoIsLeftAlone(float $parentPrice, array $sizes, array $expected): void
+    {
+        [$parent] = $this->pricesOfConfigurable($this->formatterWithTaxConfig(false, 1, 0.0), $parentPrice, $sizes);
+
+        $this->assertSame($expected, $parent);
+    }
+
+    public static function configurablePricesLeftAlone(): array
+    {
+        return [
+            'equal' => [62.0, [[62.0, 62.0, 5], [64.0, 64.0, 5]], [['currency' => 'USD', 'current_price' => 62.0]]],
+            'higher' => [64.0, [[62.0, 62.0, 5], [64.0, 64.0, 5]], [['currency' => 'USD', 'current_price' => 64.0]]],
+            'all sold out' => [0.0, [[62.0, 62.0, 0], [64.0, 64.0, 0]], []],
+            'a size on sale without a price' => [0.0, [[0.0, 0.0, 5], [64.0, 64.0, 5]], []],
+        ];
+    }
+
+    /**
+     * @param array<int, array{0: float, 1: float, 2: int, 3?: array}> $sizes [price, final price, quantity, tiers]
+     * @return array<int, array<int, array<string, mixed>>> price entries of the parent, then of each size
+     */
+    private function pricesOfConfigurable(ProductFormatter $formatter, float $parentPrice, array $sizes): array
+    {
+        $products = [];
+        foreach ($sizes as $i => $size) {
+            $products[100 + $i] = $this->createSimpleProduct(100 + $i, 'Size', 'SKU-' . $i, $size[0], $size[1], tierPrices: $size[3] ?? [], visibility: 1);
+        }
+        $parent = $this->createConfigurableProductForPriceTest(557, 'SKU-557', $parentPrice, children: array_values($products));
+        $this->productRepository->method('getById')->willReturnCallback(fn ($id) => $products[(int) $id] ?? $parent);
+        $this->stockRegistry->method('getStockItem')->willReturnCallback(function ($id) use ($sizes) {
+            $stockItem = $this->createMock(StockItemInterface::class);
+            $stockItem->method('getIsInStock')->willReturn($sizes[$id - 100][2] > 0);
+            $stockItem->method('getManageStock')->willReturn(true);
+            $stockItem->method('getQty')->willReturn($sizes[$id - 100][2]);
+
+            return $stockItem;
+        });
+
+        return array_map(fn (array $event) => $event['data']['prices'][''], $formatter->format($parent));
+    }
+
+    /**
      * A tier for NOT LOGGED IN is what a guest pays, so it is public; a
      * Wholesale tier is not. Two public tiers at one quantity give the lower
      * (as Magento charges), and a fractional break starts at the next whole
@@ -858,14 +1369,14 @@ class ProductFormatterTest extends TestCase
      * A formatter whose store reports these tax settings and whose tax helper
      * applies a flat rate.
      */
-    private function formatterWithTaxConfig(bool $catalogInclTax, int $displayType, float $taxRate): ProductFormatter
+    private function formatterWithTaxConfig(bool $catalogInclTax, int $displayType, float $taxRate, array $rates = ['USD' => 1.0], string $displayCurrency = 'USD', ?TaxHelper $taxHelper = null): ProductFormatter
     {
         $baseCurrency = $this->createMock(Currency::class);
-        $baseCurrency->method('getRate')->willReturn(1.0);
+        $baseCurrency->method('getRate')->willReturnCallback(fn (string $currency) => $rates[$currency]);
         $store = $this->createMock(Store::class);
-        $store->method('getCurrentCurrencyCode')->willReturn('USD');
+        $store->method('getCurrentCurrencyCode')->willReturn($displayCurrency);
         $store->method('getBaseCurrencyCode')->willReturn('USD');
-        $store->method('getAvailableCurrencyCodes')->willReturn(['USD']);
+        $store->method('getAvailableCurrencyCodes')->willReturn(array_keys($rates));
         $store->method('getBaseCurrency')->willReturn($baseCurrency);
         $store->method('getWebsiteId')->willReturn('1');
         $store->method('getConfig')->willReturnMap([
@@ -875,8 +1386,8 @@ class ProductFormatterTest extends TestCase
         $storeManager = $this->createMock(StoreManagerInterface::class);
         $storeManager->method('getStore')->willReturn($store);
 
-        $taxHelper = $this->createMock(TaxHelper::class);
-        $taxHelper->method('getTaxPrice')->willReturnCallback(
+        $flatRate = $this->createMock(TaxHelper::class);
+        $flatRate->method('getTaxPrice')->willReturnCallback(
             function ($product, $price, $includingTax) use ($catalogInclTax, $taxRate) {
                 if ($catalogInclTax) {
                     return $includingTax ? $price : round($price / (1 + $taxRate), 2);
@@ -893,9 +1404,10 @@ class ProductFormatterTest extends TestCase
             $this->categoryCollectionFactory,
             $this->logger,
             $this->productRepository,
-            $taxHelper,
+            $taxHelper ?? $flatRate,
             $this->configurableType,
             storefrontUrl: $this->storefrontUrl,
+            lowestPriceOptions: $this->lowestPriceOptions(),
         );
     }
 
@@ -1377,10 +1889,12 @@ class ProductFormatterTest extends TestCase
         array $parentData = [],
         ?string $child1Size = null,
         ?Attribute $sizeAttribute = null,
+        array $child1Websites = ['1', '3'],
+        ?int $deletedId = null,
     ): array {
         $notVisible = \Magento\Catalog\Model\Product\Visibility::VISIBILITY_NOT_VISIBLE;
-        $child1 = $this->createSimpleProduct(101, 'Child 1', 'SKU-C1', 50.0, 50.0, ['1'], [], $notVisible, optionTexts: ['size' => $child1Size]);
-        $child2 = $this->createSimpleProduct(102, 'Child 2', 'SKU-C2', 60.0, 60.0, ['1'], [], $notVisible);
+        $child1 = $this->createSimpleProduct(101, 'Child 1', 'SKU-C1', 50.0, 50.0, $child1Websites, [], $notVisible, optionTexts: ['size' => $child1Size]);
+        $child2 = $this->createSimpleProduct(102, 'Child 2', 'SKU-C2', 60.0, 60.0, ['1', '3'], [], $notVisible);
 
         $typeInstance = $this->getMockBuilder(\Magento\ConfigurableProduct\Model\Product\Type\Configurable::class)
             ->disableOriginalConstructor()
@@ -1421,10 +1935,13 @@ class ProductFormatterTest extends TestCase
         $parent->method('getMediaGalleryImages')->willReturn(null);
         $parent->method('setStoreId')->willReturnSelf();
         $parent->method('getTierPrices')->willReturn([]);
-        $parent->method('getWebsiteIds')->willReturn(['1']);
+        $parent->method('getWebsiteIds')->willReturn(['1', '3']);
 
         $this->productRepository->method('getById')->willReturnCallback(
-            function ($id) use ($parent, $child1, $child2) {
+            function ($id) use ($parent, $child1, $child2, $deletedId) {
+                if ((int) $id === $deletedId) {
+                    throw new \Magento\Framework\Exception\NoSuchEntityException();
+                }
                 if ((int) $id === 101) {
                     return $child1;
                 }
@@ -1541,6 +2058,54 @@ class ProductFormatterTest extends TestCase
         $this->assertContains('product-42', $ids, 'Saving a variation re-syncs its parent product');
         $this->assertContains('variation-101', $ids, 'The saved variation appears under its parent');
         $this->assertContains('variation-102', $ids, 'Sibling variations are refreshed with the parent');
+    }
+
+    /**
+     * A product with a page of its own, linked to a configurable product that
+     * is still being prepared: the shop goes on selling it alone.
+     *
+     * @testWith [2, ["1"], 4, "product-101"]
+     *           [1, ["1"], 1, "product-101"]
+     *           [1, ["9"], 4, "product-101"]
+     *           [1, ["1"], 4, "variation-101"]
+     */
+    public function testAVisibleProductIsAVariationOnlyWhileItsConfigurableIsShown(
+        int $parentStatus,
+        array $parentWebsites,
+        int $parentVisibility,
+        string $expected
+    ): void {
+        $product = $this->createSimpleProduct(101, 'Jacket', 'SKU-101', 50.0, 40.0);
+        $parent = $this->createMock(Product::class);
+        $parent->method('getStatus')->willReturn($parentStatus);
+        $parent->method('getVisibility')->willReturn($parentVisibility);
+        $parent->method('getWebsiteIds')->willReturn($parentWebsites);
+        $parent->method('getTypeId')->willReturn('configurable');
+        $this->configurableType->method('getParentIdsByChild')->willReturn(['42']);
+        $this->productRepository->method('getById')
+            ->willReturnCallback(fn ($id) => (int) $id === 42 ? $parent : $product);
+        $this->stubUnmanagedStock();
+
+        $isVariation = $expected === 'variation-101';
+        $this->assertSame($isVariation ? [42] : [], $this->formatter->getParentIds($product));
+        $this->assertSame(
+            $expected,
+            $this->formatter->formatAvailability($product)[0]['data']['identification_number']
+        );
+        if (!$isVariation) {
+            $data = $this->formatter->format($product)[0]['data'];
+            $this->assertSame('product-101', $data['identification_number']);
+            $this->assertSame(40.0, $data['prices'][''][0]['current_price']);
+        }
+    }
+
+    public function testAHiddenVariationStaysOneWhateverItsConfigurable(): void
+    {
+        $variation = $this->createSimpleProduct(101, 'M', 'SKU-101', 50.0, 50.0, visibility: 1);
+        $this->configurableType->method('getParentIdsByChild')->willReturn(['42', '42']);
+        $this->productRepository->expects($this->never())->method('getById');
+
+        $this->assertSame([42], $this->formatter->getParentIds($variation));
     }
 
     /**
@@ -1689,6 +2254,268 @@ class ProductFormatterTest extends TestCase
         $this->assertNotEmpty($prices, 'Bundle product should have price entries from PriceInfo');
         $this->assertEquals(45.0, $prices[0]['current_price']);
         $this->assertArrayNotHasKey('regular_price', $prices[0]);
+    }
+
+    /**
+     * A storefront request filters sold-out products out of the parts, so a
+     * sold-out bundle had no price for a signed-in customer. One in stock
+     * keeps the price Magento shows: it is not touched.
+     *
+     * @testWith [false, 45.0]
+     *           [true, 30.0]
+     */
+    public function testASoldOutBundleIsPricedWithAllItsParts(bool $isSalable, float $expected): void
+    {
+        $filtered = true;
+        $parts = $this->createMock(\Magento\Bundle\Model\ResourceModel\Selection\Collection::class);
+        $parts->method('setFlag')->with('has_stock_status_filter', true)->willReturnSelf();
+        $options = $this->createMock(\Magento\Bundle\Model\ResourceModel\Option\Collection::class);
+        $options->method('appendSelections')->with($parts, false, false)->willReturnCallback(
+            function () use (&$filtered): array {
+                $filtered = false;
+                return [];
+            }
+        );
+        $type = $this->createMock(\Magento\Bundle\Model\Product\Type::class);
+        $type->method('getOptionsIds')->willReturn([7]);
+        $type->method('getOptionsCollection')->willReturn($options);
+        $type->method('getSelectionsCollection')->with([7])->willReturn($parts);
+        $priceModel = $this->createMock(\Magento\Bundle\Model\Product\Price::class);
+        $priceModel->method('getTotalPrices')->willReturnCallback(function () use (&$filtered): float {
+            return $filtered ? 30.0 : 45.0;
+        });
+        $bundle = $this->createMock(Product::class);
+        $bundle->method('getTypeId')->willReturn('bundle');
+        $bundle->method('getTypeInstance')->willReturn($type);
+        $bundle->method('getPriceModel')->willReturn($priceModel);
+        $bundle->method('isSalable')->willReturn($isSalable);
+
+        $entry = $this->formatter->buildCustomerPriceEntry(
+            $bundle,
+            1,
+            'USD',
+            new \Emporiqa\ChatAssistant\Model\PriceAudience()
+        );
+
+        $this->assertSame($expected, $entry['current_price']);
+    }
+
+    /**
+     * A bundle with a price of its own (100) goes out as "From" on its page: that
+     * price and the cheapest choice of every required option, with the bundle's
+     * special, group and tier percentages taken off both. It went out as 100, a
+     * price nobody can buy it at. Without such an option its price is its own.
+     *
+     * @dataProvider fixedBundles
+     * @param array<int, array{0: bool, 1: array<int, array{0: string, 1: float, 2: int, 3?: bool}>}> $options
+     *     required, then per part: "fixed" or "percent", price, default quantity, salable
+     * @param array<int, array{0: int, 1: int, 2: float}> $tiers customer group, quantity, percent off
+     */
+    public function testFixedBundleIsPricedWithItsCheapestRequiredParts(
+        array $options,
+        array $tiers,
+        ?float $payPercent,
+        array $expected,
+        int $group = 0,
+        float $price = 100.0
+    ): void {
+        $entry = $this->formatterWithTaxConfig(false, 1, 0.0)->buildCustomerPriceEntry(
+            $this->fixedBundle($price, $options, $tiers, $payPercent),
+            1,
+            'USD',
+            new \Emporiqa\ChatAssistant\Model\PriceAudience($group)
+        );
+
+        $this->assertEquals(['currency' => 'USD'] + $expected, $entry);
+    }
+
+    public static function fixedBundles(): array
+    {
+        $part = [[true, [['fixed', 50.0, 1]]]];
+        $tiers = [[2, 1, 20.0], [32000, 5, 10.0]];
+        $tier = fn (float $price): array => [['min_quantity' => 5, 'price' => $price]];
+
+        return [
+            'a required part' => [$part, [], null, ['current_price' => 150.0]],
+            'the group pays 20 % less' => [$part, [[2, 1, 20.0]], null, ['current_price' => 120.0, 'regular_price' => 150.0], 2],
+            'a guest does not' => [$part, $tiers, null, ['current_price' => 150.0, 'tier_prices' => $tier(135.0)]],
+            'special price' => [$part, [], 80.0, ['current_price' => 120.0, 'regular_price' => 150.0]],
+            'a part in percent' => [[[true, [['percent', 10.0, 1]]]], [], null, ['current_price' => 110.0]],
+            'a part in percent, special price' => [[[true, [['percent', 10.0, 1]]]], [], 80.0, ['current_price' => 88.0, 'regular_price' => 110.0]],
+            'the cheapest of each required option' => [
+                [
+                    [true, [['fixed', 50.0, 1], ['fixed', 30.0, 2], ['percent', 40.0, 1]]],
+                    [false, [['fixed', 5.0, 1]]],
+                    [true, [['fixed', 7.0, 1]]],
+                ],
+                [],
+                null,
+                ['current_price' => 147.0],
+            ],
+            'default quantity 3' => [[[true, [['fixed', 10.0, 3]]]], [], null, ['current_price' => 130.0]],
+            'a sold-out part' => [[[true, [['fixed', 10.0, 1, false], ['fixed', 50.0, 1]]]], [], null, ['current_price' => 150.0]],
+            'no price of its own' => [$part, [], 80.0, ['current_price' => 40.0, 'regular_price' => 50.0], 0, 0.0],
+            'only an optional part' => [[[false, [['fixed', 50.0, 1]]]], $tiers, null, ['current_price' => 100.0, 'tier_prices' => $tier(90.0)]],
+            'parts without a price' => [[[true, [['fixed', 0.0, 1]]]], $tiers, 80.0, ['current_price' => 80.0, 'regular_price' => 100.0]],
+        ];
+    }
+
+    /**
+     * Without a discount the two sums are one, to the last digit: at half a cent
+     * PHP 8.4 and later round 185.145 down and 185.14500000000001 up, which went
+     * out as "was 185.15, now 185.14".
+     */
+    public function testAPartInPercentIsNoReduction(): void
+    {
+        $options = [[true, [['percent', 37.5, 3]]], [true, [['fixed', 10.25, 2]]]];
+
+        $entry = $this->formatterWithTaxConfig(false, 1, 0.0)->buildCustomerPriceEntry(
+            $this->fixedBundle(77.48, $options, [], null),
+            1,
+            'USD',
+            new \Emporiqa\ChatAssistant\Model\PriceAudience()
+        );
+
+        $this->assertArrayNotHasKey('regular_price', $entry);
+        $this->assertEqualsWithDelta(185.145, $entry['current_price'], 0.0051);
+    }
+
+    /**
+     * The same bundle where catalog prices include tax or not, in a second
+     * currency, and sold out: still with its parts. The product itself keeps its
+     * own tiers for the next currency.
+     */
+    public function testFixedBundleWithTaxInASecondCurrencyAndSoldOut(): void
+    {
+        $guest = new \Emporiqa\ChatAssistant\Model\PriceAudience();
+        $rates = ['USD' => 1.0, 'EUR' => 0.5];
+        $bundle = $this->fixedBundle(100.0, [[true, [['fixed', 50.0, 1]]]], [[32000, 5, 10.0]], null, false);
+
+        foreach ([[true, 75.0, 62.5], [false, 90.0, 75.0]] as [$catalogInclTax, $inclTax, $exclTax]) {
+            $this->assertEquals(
+                [
+                    'currency' => 'EUR',
+                    'current_price' => $inclTax,
+                    'price_incl_tax' => $inclTax,
+                    'price_excl_tax' => $exclTax,
+                    'tier_prices' => [['min_quantity' => 5, 'price' => $inclTax * 0.9]],
+                ],
+                $this->formatterWithTaxConfig($catalogInclTax, 2, 0.2, $rates)->buildCustomerPriceEntry($bundle, 1, 'EUR', $guest)
+            );
+        }
+        $this->assertEquals(90.0, $bundle->getData('tier_price')[0]['website_price']);
+    }
+
+    /** Priced by Magento's own bundle price model; only its options are made up. */
+    private function fixedBundle(float $price, array $options, array $tiers, ?float $payPercent, bool $isSalable = true): Product
+    {
+        $optionModels = [];
+        foreach ($options as [$required, $parts]) {
+            $optionModels[] = new \Magento\Framework\DataObject([
+                'required' => $required ? '1' : '0',
+                'selections' => array_map(function (array $part): Product&MockObject {
+                    $selection = $this->getMockBuilder(Product::class)
+                        ->disableOriginalConstructor()
+                        ->onlyMethods(['isSalable'])
+                        ->getMock();
+                    $selection->method('isSalable')->willReturn($part[3] ?? true);
+
+                    return $selection->setData([
+                        'selection_price_type' => $part[0] === 'percent' ? '1' : '0',
+                        'selection_price_value' => (string) $part[1],
+                        'selection_qty' => (string) $part[2],
+                    ]);
+                }, $parts),
+            ]);
+        }
+        $collection = $this->createMock(\Magento\Bundle\Model\ResourceModel\Option\Collection::class);
+        // A sold-out bundle has its parts only once they were asked for without the stock filter.
+        $collection->method('appendSelections')->willReturnCallback(function ($parts) use ($optionModels, $isSalable, &$loaded) {
+            $loaded = $loaded || $isSalable || $parts->getFlag('has_stock_status_filter');
+            return $loaded ? $optionModels : [];
+        });
+        $selections = $this->createMock(\Magento\Bundle\Model\ResourceModel\Selection\Collection::class);
+        $selections->method('setFlag')->willReturnCallback(function () use ($selections) {
+            $selections->method('getFlag')->willReturn(true);
+            return $selections;
+        });
+        $type = $this->createMock(\Magento\Bundle\Model\Product\Type::class);
+        $type->method('getOptionsIds')->willReturn([7]);
+        $type->method('getOptionsCollection')->willReturn($collection);
+        $type->method('getSelectionsCollection')->willReturn($selections);
+
+        $allGroups = $this->createMock(\Magento\Customer\Api\Data\GroupInterface::class);
+        $allGroups->method('getId')->willReturn(32000);
+        $groups = $this->createMock(\Magento\Customer\Api\GroupManagementInterface::class);
+        $groups->method('getAllCustomersGroup')->willReturn($allGroups);
+        $dates = $this->createMock(TimezoneInterface::class);
+        $dates->method('isScopeDateInInterval')->willReturn(true);
+        $priceModel = (new ObjectManagerHelper($this))->getObject(
+            \Magento\Bundle\Model\Product\Price::class,
+            ['groupManagement' => $groups, 'localeDate' => $dates]
+        );
+
+        $bundle = new class extends Product {
+            public function __construct(public ?\Magento\Bundle\Model\Product\Price $model = null, public mixed $type = null)
+            {
+            }
+
+            public function getPriceModel()
+            {
+                return $this->model;
+            }
+
+            public function getTypeInstance()
+            {
+                return $this->type;
+            }
+
+            public function isSalable()
+            {
+                return $this->getData('salable');
+            }
+
+            public function getTierPrices()
+            {
+                return array_map(fn (array $tier) => new class ($tier) {
+                    public function __construct(private array $tier)
+                    {
+                    }
+
+                    public function getCustomerGroupId(): int
+                    {
+                        return $this->tier['cust_group'];
+                    }
+
+                    public function getQty(): int
+                    {
+                        return $this->tier['price_qty'];
+                    }
+
+                    public function getValue(): float
+                    {
+                        return $this->tier['website_price'];
+                    }
+                }, $this->getData('tier_price'));
+            }
+        };
+        $bundle->model = $priceModel;
+        $bundle->type = $type;
+
+        return $bundle->setData([
+            'type_id' => 'bundle',
+            'store_id' => 1,
+            'price_type' => '1',
+            'price' => (string) $price,
+            'special_price' => $payPercent,
+            'salable' => $isSalable,
+            'tier_price' => array_map(fn (array $tier): array => [
+                'cust_group' => $tier[0],
+                'price_qty' => $tier[1],
+                'percentage_value' => $tier[2],
+                'website_price' => $price * (1 - $tier[2] / 100),
+            ], $tiers),
+        ]);
     }
 
     public function testConfigurableParentOutOfStockWithNoEnabledChildren(): void
@@ -2887,6 +3714,46 @@ class ProductFormatterTest extends TestCase
         $this->assertSame(['Material' => 'Steel', 'Voltage' => '230 V'], $specs);
     }
 
+    /** US clothing sizes start at 0, and PHP counts "0" as empty. */
+    public function testAnOptionNamedZeroIsSent(): void
+    {
+        $byId = $this->formatTwoChildConfigurable(child1Size: '0');
+
+        $this->assertSame('Configurable Product - 0', $byId['variation-101']['names']['']['en-us']);
+        $this->assertSame(['Size' => '0'], $byId['variation-101']['attributes']['']['en-us']);
+    }
+
+    /**
+     * Magento's cart refuses a size on a website it was taken off, whatever websites the parent is on.
+     */
+    public function testAVariationIsSentOnlyForItsOwnWebsites(): void
+    {
+        $this->formatter = $this->multiWebsiteFormatter($this->storefrontUrl);
+
+        $byId = $this->formatTwoChildConfigurable(child1Websites: ['1']);
+
+        $this->assertSame(['base', 'eu'], $byId['product-42']['channels']);
+        $this->assertSame(['base'], $byId['variation-101']['channels']);
+        $this->assertSame(['base'], array_keys($byId['variation-101']['prices']));
+        $this->assertSame(['base', 'eu'], $byId['variation-102']['channels']);
+    }
+
+    public function testASpecNamedZeroIsSentAndSpecsWithoutAnOptionAreNot(): void
+    {
+        $specs = $this->specsOf(
+            [
+                $this->attribute('size', 'select', 'Size'),
+                $this->attribute('fit', 'select', 'Fit'),
+                $this->attribute('colour', 'select', 'Colour'),
+                $this->attribute('links', 'multiselect', 'Links'),
+            ],
+            [],
+            ['size' => '0', 'fit' => false, 'colour' => '', 'links' => []],
+        );
+
+        $this->assertSame(['Size' => '0'], $specs);
+    }
+
     public function testVariationsCarryTheParentsTextSpecsAndKeepTheirOwnOption(): void
     {
         $byId = $this->formatTwoChildConfigurable(
@@ -2982,11 +3849,11 @@ class ProductFormatterTest extends TestCase
         );
     }
 
-    private function createSimpleProduct(int $id, string $name, string $sku, float $price, float $finalPrice, array $websiteIds = ['1'], array $tierPrices = [], int $visibility = 4, ?string $ownUrl = null, array $attributes = [], array $data = [], array $optionTexts = [], string $description = '<p>A test product</p>'): Product&MockObject
+    private function createSimpleProduct(int $id, string $name, string $sku, float $price, float $finalPrice, array $websiteIds = ['1'], array $tierPrices = [], int $visibility = 4, ?string $ownUrl = null, array $attributes = [], array $data = [], array $optionTexts = [], string $description = '<p>A test product</p>', string $shortDescription = '', array $categoryIds = []): Product&MockObject
     {
         $product = $this->getMockBuilder(Product::class)
             ->disableOriginalConstructor()
-            ->addMethods(['getDescription'])
+            ->addMethods(['getDescription', 'getShortDescription'])
             ->onlyMethods([
                 'getId', 'getName', 'getSku', 'getPrice', 'getFinalPrice',
                 'getTypeId', 'getProductUrl', 'getStatus', 'isAvailable',
@@ -3004,11 +3871,12 @@ class ProductFormatterTest extends TestCase
         $product->method('getTypeId')->willReturn('simple');
         $product->method('getProductUrl')->willReturn($ownUrl ?? 'https://shop.test/product/' . $sku);
         $product->method('getDescription')->willReturn($description);
+        $product->method('getShortDescription')->willReturn($shortDescription);
         $product->method('getStatus')->willReturn(1);
         $product->method('getVisibility')->willReturn($visibility); // default 4 = VISIBILITY_BOTH (catalog + search)
         $product->method('getData')->willReturnCallback(fn ($key = '') => $data[$key] ?? null);
         $product->method('isAvailable')->willReturn(true);
-        $product->method('getCategoryIds')->willReturn([]);
+        $product->method('getCategoryIds')->willReturn($categoryIds);
         $product->method('getAttributeText')->willReturnCallback(fn ($code) => $optionTexts[$code] ?? null);
         $product->method('getAttributes')->willReturn($attributes);
         $product->method('getMediaGalleryImages')->willReturn(null);
@@ -3043,10 +3911,10 @@ class ProductFormatterTest extends TestCase
         return $price;
     }
 
-    private function createConfigurableProductForPriceTest(int $id, string $sku, float $finalPriceInDisplayCurrency, ?MockObject $priceInfo = null): Product&MockObject
+    private function createConfigurableProductForPriceTest(int $id, string $sku, float $finalPriceInDisplayCurrency, ?MockObject $priceInfo = null, array $children = []): Product&MockObject
     {
         $typeInstance = $this->createMock(\Magento\ConfigurableProduct\Model\Product\Type\Configurable::class);
-        $typeInstance->method('getUsedProducts')->willReturn([]);
+        $typeInstance->method('getUsedProducts')->willReturn($children);
         $typeInstance->method('getConfigurableAttributesAsArray')->willReturn([]);
 
         $product = $this->getMockBuilder(Product::class)
@@ -3067,6 +3935,7 @@ class ProductFormatterTest extends TestCase
             $priceInfo = $this->createMock(\Magento\Framework\Pricing\PriceInfo\Base::class);
             $priceInfo->method('getPrice')->willReturn($finalPrice);
         }
+        $this->variationPrices = $this->variationPrices ?: [$priceInfo->getPrice('final_price')->getValue()];
         $product->method('getPriceInfo')->willReturn($priceInfo);
         $product->method('getId')->willReturn($id);
         $product->method('getName')->willReturn('Configurable ' . $sku);

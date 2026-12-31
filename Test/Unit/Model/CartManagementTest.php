@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Emporiqa\ChatAssistant\Test\Unit\Model;
 
 use Emporiqa\ChatAssistant\Model\CartManagement;
+use Emporiqa\ChatAssistant\Model\FixedProductTax;
 use Emporiqa\ChatAssistant\Model\StorefrontProducts;
 use Emporiqa\ChatAssistant\Model\StorefrontUrl;
 use Magento\Catalog\Api\ProductRepositoryInterface;
@@ -17,8 +18,11 @@ use Magento\ConfigurableProduct\Model\ResourceModel\Product\Type\Configurable as
 use Magento\Framework\App\Request\Http as HttpRequest;
 use Magento\Framework\UrlInterface;
 use Magento\Framework\DataObject;
+use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\Exception\NoSuchEntityException;
+use Magento\Framework\Phrase;
 use Magento\Quote\Api\CartRepositoryInterface;
+use Magento\Framework\Webapi\Rest\Response;
 use Magento\Quote\Model\Quote;
 use Magento\Quote\Model\Quote\Address;
 use Magento\Quote\Model\Quote\Item as QuoteItem;
@@ -40,7 +44,8 @@ use Psr\Log\LoggerInterface;
  * website (never just the first parent id).
  *
  * And that an update or removal changes the line the shopper means, or none,
- * and that the chat shows the prices of the cart page.
+ * that an amount Magento refuses is not saved, and that the chat shows the
+ * prices of the cart page.
  */
 class CartManagementTest extends TestCase
 {
@@ -60,12 +65,23 @@ class CartManagementTest extends TestCase
     private array $items = [];
     private StorefrontUrl&MockObject $storefrontUrl;
     private TaxConfig&MockObject $taxConfig;
+    private FixedProductTax&MockObject $fixedProductTax;
+    private Response&MockObject $response;
+    private LoggerInterface&MockObject $logger;
     /** @var int[] */
     private array $removed = [];
     /** @var array<int, float> line id => new quantity */
     private array $changed = [];
     /** @var string[] */
     private array $quoteSteps = [];
+    /** @var array<int, string> line id => Magento's error on the line */
+    private array $lineErrors = [];
+    /** @var array<int, string> line id => Magento's message on the line, an error or a notice */
+    private array $lineMessages = [];
+    private ?string $refusal = null;
+    private float $stock = 100.0;
+    private bool $backorders = false;
+    private CartRepositoryInterface&MockObject $cartRepository;
 
     protected function setUp(): void
     {
@@ -75,6 +91,9 @@ class CartManagementTest extends TestCase
         $this->quote->method('getStoreId')->willReturn(1);
         $this->quote->method('getAllVisibleItems')->willReturnCallback(fn () => $this->items);
         $this->quote->method('addProduct')->willReturnCallback(function ($product, $request) {
+            if ($this->refusal !== null) {
+                throw new LocalizedException(new Phrase($this->refusal));
+            }
             $this->added[] = [$product, $request];
             return $this->createMock(\Magento\Quote\Model\Quote\Item::class);
         });
@@ -124,16 +143,51 @@ class CartManagementTest extends TestCase
 
         $this->cartManagement = new CartManagement(
             $checkoutSession,
-            $this->createMock(CartRepositoryInterface::class),
+            $this->cartRepository = $this->createMock(CartRepositoryInterface::class),
             $storeManager,
             $this->request,
             $this->createMock(UrlInterface::class),
-            $this->createMock(LoggerInterface::class),
+            $this->logger = $this->createMock(LoggerInterface::class),
             $configurableResource,
             new StorefrontProducts($products, $storeManager),
             $this->storefrontUrl = $this->createMock(StorefrontUrl::class),
             $this->taxConfig = $this->createMock(TaxConfig::class),
+            $this->fixedProductTax = $this->createMock(FixedProductTax::class),
+            $this->response = $this->createMock(Response::class),
         );
+    }
+
+    /** Every item loads products: one visitor must not make the shop load thousands. */
+    public function testMoreThanFiftyItemsInOneRequestAreRefusedBeforeAnyIsLoaded(): void
+    {
+        $this->product(13);
+        $this->givenBody(['items' => array_fill(0, 51, ['variation_id' => 'product-13', 'quantity' => 1])]);
+
+        $this->assertSame(
+            ['success' => false, 'error' => 'Too many items in one request'],
+            $this->cartManagement->addItems()
+        );
+        $this->assertSame([], $this->added);
+    }
+
+    public function testFiftyItemsInOneRequestAreAdded(): void
+    {
+        $this->product(13);
+        $this->givenBody(['items' => array_fill(0, 50, ['variation_id' => 'product-13', 'quantity' => 1])]);
+
+        $this->assertTrue($this->cartManagement->addItems()['success']);
+        $this->assertCount(50, $this->added);
+    }
+
+    /** A shared cache must never keep one shopper's cart. */
+    public function testTheCartAndItsCheckoutLinkAreNeverCached(): void
+    {
+        $this->response->expects($this->exactly(2))
+            ->method('setHeader')
+            ->with('Cache-Control', 'no-store, private', true);
+
+        $this->cartManagement->getCart();
+        $this->cartManagement->getCheckoutUrl();
     }
 
     private function product(
@@ -189,18 +243,37 @@ class CartManagementTest extends TestCase
     {
         $line = $this->getMockBuilder(QuoteItem::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['getProduct', 'getProductType', 'getChildren', 'getCalculationPrice', 'getQty', 'setQty', 'getName', 'getId'])
-            ->addMethods(['getProductId', 'getPriceInclTax'])
+            ->onlyMethods([
+                'getProduct', 'getProductType', 'getChildren', 'getCalculationPrice', 'getQty', 'setQty', 'getName',
+                'getId', 'clearMessage', 'setHasError', 'getMessage',
+            ])
+            ->addMethods(['getProductId', 'getPriceInclTax', 'getHasError'])
             ->getMock();
         $line->method('getId')->willReturn($lineId);
         $line->method('getProductId')->willReturn($productId);
         $line->method('getProductType')->willReturn($type);
         $line->method('getChildren')->willReturn(array_map(fn (int $id) => $this->line(0, $id), $childIds));
-        $line->method('getQty')->willReturn(1);
+        $line->method('getQty')->willReturnCallback(fn () => $this->changed[$lineId] ?? 1);
+        // As Magento's stock check: too much marks the line, a backorder only leaves a notice.
         $line->method('setQty')->willReturnCallback(function ($qty) use ($line, $lineId) {
             $this->changed[$lineId] = $qty;
+            if ($qty > $this->stock && $this->backorders) {
+                $this->lineMessages[$lineId] = 'We will back order the rest.';
+            } elseif ($qty > $this->stock) {
+                $this->lineErrors[$lineId] = $this->lineMessages[$lineId] = 'The requested qty is not available';
+            }
             return $line;
         });
+        $line->method('setHasError')->willReturnCallback(function () use ($line, $lineId) {
+            unset($this->lineErrors[$lineId]);
+            return $line;
+        });
+        $line->method('clearMessage')->willReturnCallback(function () use ($line, $lineId) {
+            unset($this->lineMessages[$lineId]);
+            return $line;
+        });
+        $line->method('getHasError')->willReturnCallback(fn () => isset($this->lineErrors[$lineId]));
+        $line->method('getMessage')->willReturnCallback(fn () => $this->lineMessages[$lineId] ?? '');
         return $line;
     }
 
@@ -495,6 +568,78 @@ class CartManagementTest extends TestCase
         ];
     }
 
+    /** Magento's answer to the shopper is not a fault of the shop. */
+    public function testARefusedAddIsAnsweredButNotLoggedAsAnError(): void
+    {
+        $this->product(10);
+        $this->refusal = 'The requested qty is not available';
+        $this->logger->expects($this->never())->method('error');
+
+        $this->assertSame(['success' => false, 'error' => $this->refusal], $this->add('variation-10'));
+    }
+
+    /**
+     * Magento does not throw for an amount it refuses, it marks the line.
+     * The old amount must stay, also on the quote the session still holds.
+     */
+    public function testAnAmountMagentoRefusesIsNotSaved(): void
+    {
+        $this->stock = 5.0;
+        $this->items = [$this->line(1, 10)];
+        $this->changed = [1 => 2.0];
+        $this->givenBody(['variation_id' => 'variation-10', 'quantity' => 50]);
+        $this->cartRepository->expects($this->never())->method('save');
+
+        $result = $this->cartManagement->updateItem();
+
+        $this->assertSame(['success' => false, 'error' => 'The requested qty is not available'], $result);
+        $this->assertSame([1 => 2.0], $this->changed);
+        $this->assertSame([], $this->lineErrors);
+    }
+
+    public function testAnAmountWithinTheStockIsSaved(): void
+    {
+        $this->stock = 5.0;
+        $this->items = [$this->line(1, 10)];
+        $this->givenBody(['variation_id' => 'variation-10', 'quantity' => 5]);
+        $this->cartRepository->expects($this->once())->method('save');
+
+        $result = $this->cartManagement->updateItem();
+
+        $this->assertTrue($result['success']);
+        $this->assertSame(5, $result['cart']['items'][0]['quantity']);
+    }
+
+    /**
+     * Loading the cart marks a line whose stock fell. Neither that mark nor
+     * another line's may stop the shopper from lowering the amount.
+     */
+    public function testAMarkFromBeforeDoesNotStopAnAllowedAmount(): void
+    {
+        $this->stock = 5.0;
+        $this->items = [$this->line(1, 10), $this->line(2, 11)];
+        $this->changed = [1 => 8.0, 2 => 9.0];
+        $this->lineErrors = $this->lineMessages = [1 => 'The requested qty is not available', 2 => 'Out of stock.'];
+        $this->givenBody(['variation_id' => 'variation-10', 'quantity' => 3]);
+        $this->cartRepository->expects($this->once())->method('save');
+
+        $this->assertTrue($this->cartManagement->updateItem()['success']);
+        $this->assertSame([1 => 3.0, 2 => 9.0], $this->changed);
+        $this->assertSame([2 => 'Out of stock.'], $this->lineErrors);
+    }
+
+    public function testABackorderNoticeIsNotARefusal(): void
+    {
+        $this->stock = 5.0;
+        $this->backorders = true;
+        $this->items = [$this->line(1, 10)];
+        $this->givenBody(['variation_id' => 'variation-10', 'quantity' => 50]);
+        $this->cartRepository->expects($this->once())->method('save');
+
+        $this->assertTrue($this->cartManagement->updateItem()['success']);
+        $this->assertSame([1 => 'We will back order the rest.'], $this->lineMessages);
+    }
+
     /**
      * What the cart sends for a line is what an update or removal sends back.
      */
@@ -512,6 +657,46 @@ class CartManagementTest extends TestCase
             [['product-20', 'variation-21'], ['product-50', 'variation-50'], ['product-10', 'variation-10']],
             array_map(fn (array $item) => [$item['product_id'], $item['variation_id']], $items)
         );
+    }
+
+    /**
+     * As the cart page and the synced variation name it, in the store view's language.
+     *
+     * @testWith [["Rot", "M"], "Jacke - Rot / M"]
+     *           [["0"], "Jacke - 0"]
+     *           [["Rot", ""], "Jacke - Rot"]
+     *           [[], "Jacke"]
+     */
+    public function testALineIsNamedWithTheOptionsTheShopperChose(array $chosen, string $expected): void
+    {
+        $product = $this->createMock(Product::class);
+        $type = $this->createMock(Configurable::class);
+        $type->method('getSelectedAttributesInfo')->with($product)->willReturn(
+            array_map(fn (string $value) => ['label' => 'Option', 'value' => $value], $chosen)
+        );
+        $product->method('getTypeInstance')->willReturn($type);
+        $lines = [$this->line(1, 20, 'configurable', [21]), $this->line(2, 50, 'bundle', [10])];
+        foreach ($lines as $line) {
+            $line->method('getName')->willReturn('Jacke');
+            $line->method('getProduct')->willReturn($product);
+        }
+        $this->items = $lines;
+
+        $items = $this->cartManagement->getCart()['cart']['items'];
+
+        $this->assertSame([$expected, 'Jacke'], array_column($items, 'name'));
+    }
+
+    /** With or without tax follows the same setting as the price. */
+    public function testThePricePerPieceContainsTheFixedProductTax(): void
+    {
+        $this->taxConfig->method('displayCartPricesInclTax')->willReturn(true);
+        $this->fixedProductTax->method('perPiece')->with($this->anything(), 1, true)->willReturn(2.505);
+        $line = $this->line(1, 10);
+        $line->method('getPriceInclTax')->willReturn(100.0);
+        $this->items = [$line];
+
+        $this->assertSame(102.51, $this->cartManagement->getCart()['cart']['items'][0]['unit_price']);
     }
 
     /**

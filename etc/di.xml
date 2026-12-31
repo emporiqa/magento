@@ -24,6 +24,47 @@
             <argument name="outputHelper" xsi:type="object">Magento\Catalog\Helper\Output</argument>
             <argument name="appState" xsi:type="object">Magento\Framework\App\State</argument>
             <argument name="storefrontUrl" xsi:type="object">Emporiqa\ChatAssistant\Model\StorefrontUrl</argument>
+            <argument name="lowestPriceOptions" xsi:type="object">Magento\ConfigurableProduct\Pricing\Price\LowestPriceOptionsProviderInterface</argument>
+        </arguments>
+    </type>
+
+    <type name="Emporiqa\ChatAssistant\Model\CartManagement">
+        <arguments>
+            <argument name="fixedProductTax" xsi:type="object">Emporiqa\ChatAssistant\Model\FixedProductTax</argument>
+            <argument name="response" xsi:type="object">Magento\Framework\Webapi\Rest\Response</argument>
+        </arguments>
+    </type>
+
+    <!-- Left out of config.php by app:config:dump, so that file neither carries
+         the secret nor overrides a later connection. -->
+    <type name="Magento\Config\Model\Config\TypePool">
+        <arguments>
+            <argument name="sensitive" xsi:type="array">
+                <item name="emporiqa/general/webhook_secret" xsi:type="string">1</item>
+            </argument>
+            <argument name="environment" xsi:type="array">
+                <item name="emporiqa/general/store_id" xsi:type="string">1</item>
+                <item name="emporiqa/advanced/webhook_url" xsi:type="string">1</item>
+                <item name="emporiqa/advanced/base_url" xsi:type="string">1</item>
+            </argument>
+        </arguments>
+    </type>
+
+    <type name="Emporiqa\ChatAssistant\Model\ConnectService">
+        <arguments>
+            <argument name="settingChecker" xsi:type="object">Magento\Config\Model\Config\Reader\Source\Deployed\SettingChecker</argument>
+        </arguments>
+    </type>
+
+    <!-- A part's change re-sends the bundle and grouped products it belongs to. -->
+    <type name="Emporiqa\ChatAssistant\Model\Sync\MessageProcessor">
+        <arguments>
+            <argument name="compositeParents" xsi:type="object">Emporiqa\ChatAssistant\Model\Inventory\CompositeParents</argument>
+        </arguments>
+    </type>
+    <type name="Emporiqa\ChatAssistant\Observer\ProductDeleteObserver">
+        <arguments>
+            <argument name="compositeParents" xsi:type="object">Emporiqa\ChatAssistant\Model\Inventory\CompositeParents</argument>
         </arguments>
     </type>
 
@@ -64,6 +105,7 @@
     <type name="Emporiqa\ChatAssistant\Model\Actions\CustomerPrices">
         <arguments>
             <argument name="customerSession" xsi:type="object">Magento\Customer\Model\Session\Proxy</argument>
+            <argument name="appState" xsi:type="object">Magento\Framework\App\State</argument>
         </arguments>
     </type>
 
@@ -127,6 +169,18 @@
         <plugin name="emporiqa_source_item_stock_sync"
                 type="Emporiqa\ChatAssistant\Plugin\SourceItemsSavePlugin"
                 sortOrder="100"/>
+    </type>
+
+    <!-- Stock that is right only after the index cron ("Update by Schedule") -->
+    <type name="Magento\CatalogInventory\Model\Indexer\Stock">
+        <plugin name="emporiqa_stock_index_sync"
+                type="Emporiqa\ChatAssistant\Plugin\StockIndexPlugin"/>
+    </type>
+
+    <!-- Mass actions of the product grid -->
+    <type name="Magento\Catalog\Model\Product\Action">
+        <plugin name="emporiqa_product_action_sync"
+                type="Emporiqa\ChatAssistant\Plugin\ProductActionPlugin"/>
     </type>
 
     <!-- Queue consumers -->

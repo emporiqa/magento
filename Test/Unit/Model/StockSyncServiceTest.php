@@ -239,6 +239,28 @@ class StockSyncServiceTest extends TestCase
         $this->service->deferSyncByProductIds([5, 5, 5]);
     }
 
+    /**
+     * During a stock item's save Magento still sells from the old amount, so nothing may be read or sent yet.
+     */
+    public function testASavedStockItemIsQueuedNotReadAtOnce(): void
+    {
+        $this->enableSync();
+        $this->productRepository->expects($this->never())->method('getById');
+        $this->webhookPublisher->expects($this->never())->method('publish');
+        $this->stockSyncPublisher->expects($this->once())->method('publish')->with([5]);
+
+        $this->service->deferSyncAfterStockSave(5);
+    }
+
+    public function testAStockItemSavedWithItsProductIsNotQueued(): void
+    {
+        $this->enableSync();
+        $this->syncRegistry->markFullySynced(5);
+        $this->stockSyncPublisher->expects($this->never())->method('publish');
+
+        $this->service->deferSyncAfterStockSave(5);
+    }
+
     // --- syncBySkus ---
 
     public function testSyncBySkusResolvesAndSyncs(): void
@@ -365,7 +387,7 @@ class StockSyncServiceTest extends TestCase
         $child = $this->createProductMock(5, Status::STATUS_ENABLED);
         $this->productRepository->method('getById')->with(5)->willReturn($child);
         $this->productFormatter->method('formatAvailability')->willReturn([['type' => 'product.availability', 'data' => []]]);
-        $this->compositeParents->method('ofChild')->with(5)->willReturn([30, 31]);
+        $this->compositeParents->method('ofChildren')->with([5])->willReturn([30, 31]);
 
         // Deferred: the parents' stock status is re-indexed after this save.
         $this->stockSyncPublisher->expects($this->once())->method('publish')->with([30, 31]);
@@ -373,16 +395,19 @@ class StockSyncServiceTest extends TestCase
         $this->service->syncAvailabilityByProductIds([5]);
     }
 
-    public function testParentsAreQueuedEvenWhenTheChildItselfIsSavedInFull(): void
+    /** Its own message sends them in full after it (MessageProcessorTest); here they would go out twice. */
+    public function testAPartSavedInFullLeavesItsParentsToItsOwnMessage(): void
     {
         $this->enableSync();
         $this->syncRegistry->markFullySynced(5);
-        $this->compositeParents->method('ofChild')->with(5)->willReturn([30]);
+        $this->compositeParents->method('ofChildren')->willReturnCallback(
+            fn (array $ids) => in_array(5, $ids, true) ? [30] : []
+        );
         $this->webhookPublisher->expects($this->never())->method('publish');
-
-        $this->stockSyncPublisher->expects($this->once())->method('publish')->with([30]);
+        $this->stockSyncPublisher->expects($this->never())->method('publish');
 
         $this->service->syncAvailabilityByProductIds([5]);
+        $this->service->deferSyncAfterStockSave(5);
     }
 
     public function testAMsiSourceItemSaveQueuesCompositeParentsOnce(): void
@@ -394,7 +419,7 @@ class StockSyncServiceTest extends TestCase
         $this->productRepository->method('getById')->willReturnMap([[5, false, null, false, $a], [6, false, null, false, $b]]);
         $this->productFormatter->method('formatAvailability')->willReturn([]);
         // Both children belong to bundle 30; 6 is also in grouped 31.
-        $this->compositeParents->method('ofChild')->willReturnMap([[5, [30]], [6, [30, 31]]]);
+        $this->compositeParents->method('ofChildren')->with([5, 6])->willReturn([30, 31]);
 
         $this->stockSyncPublisher->expects($this->once())->method('publish')->with([30, 31]);
 
@@ -404,8 +429,7 @@ class StockSyncServiceTest extends TestCase
     public function testNoCompositeParentQueuesNothing(): void
     {
         $this->enableSync();
-        $this->syncRegistry->markFullySynced(5);
-        $this->compositeParents->method('ofChild')->willReturn([]);
+        $this->compositeParents->method('ofChildren')->willReturn([]);
 
         $this->stockSyncPublisher->expects($this->never())->method('publish');
 
@@ -415,9 +439,7 @@ class StockSyncServiceTest extends TestCase
     public function testAParentInTheSameBatchIsNotQueuedAgain(): void
     {
         $this->enableSync();
-        $this->syncRegistry->markFullySynced(5);
-        $this->syncRegistry->markFullySynced(30);
-        $this->compositeParents->method('ofChild')->willReturnMap([[5, [30]], [30, []]]);
+        $this->compositeParents->method('ofChildren')->with([5, 30])->willReturn([30]);
 
         $this->stockSyncPublisher->expects($this->never())->method('publish');
 

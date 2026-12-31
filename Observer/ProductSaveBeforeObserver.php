@@ -56,6 +56,10 @@ class ProductSaveBeforeObserver implements ObserverInterface
             foreach ($children as $child) {
                 $this->syncRegistry->markFullySynced((int) $child->getId());
             }
+            $this->syncRegistry->setChildIdsBeforeSave(
+                (int) $product->getId(),
+                $product->getTypeInstance()->getChildrenIds((int) $product->getId())[0] ?? []
+            );
         } catch (\Throwable $e) {
             // Best-effort: parent is still marked.
         }

@@ -11,7 +11,7 @@ parameters:
         - message: '#Call to an undefined method Magento\\Framework\\DataObject::(getId|getName)\(\)#'
           reportUnmatched: false
         - '#Call to an undefined method Magento\\Catalog\\Model\\Product::(getName|getDescription|getShortDescription|getImage|getUrlKey|getSpecialPrice|getSpecialFromDate|getSpecialToDate|getMetaTitle|getMetaDescription)\(\)#'
-        - '#Call to an undefined method Magento\\Quote\\Model\\Quote\\Item::(getProductId|getQty)\(\)#'
+        - '#Call to an undefined method Magento\\Quote\\Model\\Quote\\Item::(getProductId|getQty|getHasError)\(\)#'
         - '#Call to an undefined method Magento\\Quote\\Model\\Quote\\Item\\AbstractItem::(getProductId|getQty)\(\)#'
         - '#Call to an undefined method Magento\\Store\\Api\\Data\\StoreInterface::getBaseUrl\(\)#'
         - '#Call to an undefined method Magento\\Framework\\View\\Result\\Page::setActiveMenu\(\)#'

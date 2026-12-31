@@ -21,6 +21,8 @@ use Magento\Customer\Model\Address;
 use Magento\Customer\Model\AddressFactory;
 use Magento\Customer\Model\Config\Share;
 use Magento\Customer\Model\Session as CustomerSession;
+use Magento\Framework\App\Area;
+use Magento\Framework\App\State;
 use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Store\Model\App\Emulation;
 use Magento\Store\Model\Store;
@@ -54,6 +56,9 @@ class CustomerPricesTest extends TestCase
     private array $audiences = [];
     /** @var array<int, mixed> the session's group while each price was computed */
     private array $groupsDuring = [];
+    private string $area = Area::AREA_WEBAPI_REST;
+    /** @var string[] the area while each price was computed */
+    private array $areasDuring = [];
     private bool $inclTax = false;
 
     protected function setUp(): void
@@ -122,6 +127,20 @@ class CustomerPricesTest extends TestCase
             return $this->session;
         });
 
+        // As up to Magento 2.4.6: the area comes back after an \Exception, not after an \Error.
+        $appState = $this->createMock(State::class);
+        $appState->method('emulateAreaCode')->willReturnCallback(function (string $area, callable $callback): array {
+            [$before, $this->area] = [$this->area, $area];
+            try {
+                $result = $callback();
+            } catch (\Exception $e) {
+                $this->area = $before;
+                throw $e;
+            }
+            $this->area = $before;
+            return $result;
+        });
+
         $this->prices = new CustomerPrices(
             $config,
             $storeManager,
@@ -134,6 +153,7 @@ class CustomerPricesTest extends TestCase
             $this->emulation,
             $this->session,
             new StorefrontProducts($this->products, $storeManager),
+            $appState,
         );
     }
 
@@ -185,6 +205,7 @@ class CustomerPricesTest extends TestCase
             function (Product $product, int $storeId, string $currency, PriceAudience $audience) {
                 $this->audiences[] = $audience;
                 $this->groupsDuring[] = $this->sessionData['customer_group_id'] ?? null;
+                $this->areasDuring[] = $this->area;
                 return ['currency' => $currency, 'current_price' => 10.0 + $product->getId()];
             }
         );
@@ -247,6 +268,51 @@ class CustomerPricesTest extends TestCase
             $this->assertSame('db down', $e->getMessage());
         }
 
+        $this->assertSame(1, $this->sessionData['customer_group_id']);
+    }
+
+    /**
+     * From Magento 2.4.9 the session says "guest" in the REST area, whatever
+     * group it holds: a wholesale customer was quoted the public price of a
+     * configurable or bundle product.
+     *
+     * @testWith ["webapi_rest"]
+     *           ["frontend"]
+     */
+    public function testPricesAreReadInTheStorefrontArea(string $area): void
+    {
+        $this->area = $area;
+        $this->customer();
+        $this->catalog([1 => []]);
+        $this->formatter->expects($this->once())->method('buildCustomerPriceEntry');
+
+        $this->prices->handle($this->request());
+
+        $this->assertSame([Area::AREA_FRONTEND], $this->areasDuring);
+        $this->assertSame($area, $this->area);
+    }
+
+    /**
+     * The area, store view and group come back after a PHP error too, and the
+     * log still names the place that broke.
+     */
+    public function testContextIsRestoredAfterAnError(): void
+    {
+        $this->customer();
+        $this->sessionData['customer_group_id'] = 1;
+        $error = new \TypeError('broken extension');
+        $this->products->method('getById')->willThrowException($error);
+        $this->emulation->expects($this->once())->method('stopEnvironmentEmulation');
+
+        try {
+            $this->prices->handle($this->request());
+            $this->fail('the error reaches the endpoint, which answers internal');
+        } catch (\ErrorException $e) {
+            $this->assertSame([$error->getFile(), $error->getLine()], [$e->getFile(), $e->getLine()]);
+            $this->assertSame($error, $e->getPrevious());
+        }
+
+        $this->assertSame(Area::AREA_WEBAPI_REST, $this->area);
         $this->assertSame(1, $this->sessionData['customer_group_id']);
     }
 

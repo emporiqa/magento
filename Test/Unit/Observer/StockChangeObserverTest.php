@@ -33,7 +33,7 @@ class StockChangeObserverTest extends TestCase
     public function testSkipsWhenDisabled(): void
     {
         $this->config->method('isEnabled')->willReturn(false);
-        $this->stockSyncService->expects($this->never())->method('syncAvailabilityByProductIds');
+        $this->stockSyncService->expects($this->never())->method('deferSyncAfterStockSave');
 
         $this->observer->execute($this->createObserverWithStockItem(1));
     }
@@ -42,7 +42,7 @@ class StockChangeObserverTest extends TestCase
     {
         $this->config->method('isEnabled')->willReturn(true);
         $this->config->method('isSyncProductsEnabled')->willReturn(false);
-        $this->stockSyncService->expects($this->never())->method('syncAvailabilityByProductIds');
+        $this->stockSyncService->expects($this->never())->method('deferSyncAfterStockSave');
 
         $this->observer->execute($this->createObserverWithStockItem(1));
     }
@@ -51,7 +51,7 @@ class StockChangeObserverTest extends TestCase
     {
         $this->config->method('isEnabled')->willReturn(true);
         $this->config->method('isSyncProductsEnabled')->willReturn(true);
-        $this->stockSyncService->expects($this->never())->method('syncAvailabilityByProductIds');
+        $this->stockSyncService->expects($this->never())->method('deferSyncAfterStockSave');
 
         $this->observer->execute($this->createObserverWithStockItem(1, false, false));
     }
@@ -62,8 +62,8 @@ class StockChangeObserverTest extends TestCase
         $this->config->method('isSyncProductsEnabled')->willReturn(true);
 
         $this->stockSyncService->expects($this->once())
-            ->method('syncAvailabilityByProductIds')
-            ->with([42]);
+            ->method('deferSyncAfterStockSave')
+            ->with(42);
 
         $this->observer->execute($this->createObserverWithStockItem(42, true, false));
     }
@@ -74,23 +74,35 @@ class StockChangeObserverTest extends TestCase
         $this->config->method('isSyncProductsEnabled')->willReturn(true);
 
         $this->stockSyncService->expects($this->once())
-            ->method('syncAvailabilityByProductIds')
-            ->with([10]);
+            ->method('deferSyncAfterStockSave')
+            ->with(10);
 
         $this->observer->execute($this->createObserverWithStockItem(10, false, true));
+    }
+
+    /** PUT /V1/products/{sku}/stockItems/{id} saves the item this way: sold out must not pass for unchanged. */
+    public function testSyncsAnItemSavedWithoutItsOriginalData(): void
+    {
+        $this->config->method('isEnabled')->willReturn(true);
+        $this->config->method('isSyncProductsEnabled')->willReturn(true);
+        $this->stockSyncService->expects($this->once())->method('deferSyncAfterStockSave')->with(10);
+
+        $this->observer->execute($this->createObserverWithStockItem(10, false, false, null));
     }
 
     private function createObserverWithStockItem(
         int $productId,
         bool $qtyChanged = true,
         bool $stockStatusChanged = false,
+        ?float $originalQty = 5.0,
     ): Observer {
         $stockItem = $this->getMockBuilder(StockItem::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['getProductId', 'dataHasChangedFor'])
+            ->onlyMethods(['getProductId', 'dataHasChangedFor', 'getOrigData'])
             ->getMock();
 
         $stockItem->method('getProductId')->willReturn($productId);
+        $stockItem->method('getOrigData')->with('qty')->willReturn($originalQty);
         $stockItem->method('dataHasChangedFor')->willReturnMap([
             ['qty', $qtyChanged],
             ['is_in_stock', $stockStatusChanged],
